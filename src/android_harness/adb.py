@@ -36,6 +36,11 @@ class Adb:
                 shell=False,
                 timeout=timeout,
                 check=False,
+                # capture_output does NOT redirect stdin -- the child inherits
+                # it and adb will happily consume it. In the CLI that silently
+                # ate the agent's script before sys.stdin.read() saw it: the
+                # program ran as "" with exit 0 and no output. Never inherit.
+                stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired as exc:
             raise AdbError(f"adb {' '.join(args)} timed out after {timeout}s") from exc

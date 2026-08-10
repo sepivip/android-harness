@@ -38,6 +38,24 @@ def test_run_builds_serial_qualified_argv(tmp_path, monkeypatch):
     assert seen["shell"] is False, "adb must never go through a shell"
 
 
+def test_run_never_inherits_stdin(tmp_path, monkeypatch):
+    """capture_output does NOT redirect stdin; an inheriting adb ate the
+    agent's script out from under the CLI. Regression guard."""
+    import subprocess
+
+    seen = {}
+
+    class R:
+        stdout, stderr, returncode = b"", b"", 0
+
+    monkeypatch.setattr(
+        "android_harness.adb.subprocess.run",
+        lambda argv, **kw: (seen.update(kw), R())[1],
+    )
+    Adb(_cfg(tmp_path)).run("get-state")
+    assert seen["stdin"] is subprocess.DEVNULL
+
+
 def test_state_maps_device_and_unauthorized(tmp_path, monkeypatch):
     for raw, expected in {"device": "device", "unauthorized": "unauthorized"}.items():
         monkeypatch.setattr(Adb, "text", lambda self, *a, _r=raw, **k: _r)
