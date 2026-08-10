@@ -91,6 +91,45 @@ The directory name is what becomes the slash command, so keep it
 To register it only for one repo, use `.claude/skills/android-harness/SKILL.md`
 inside that repo instead of `~/.claude/`.
 
+### Hermes agent (Nous Research)
+
+Hermes uses the same `SKILL.md` standard, so **the same generated file works** —
+its validator needs only `name`, `description` and a body, and ignores keys it
+does not know. The document already carries the Hermes-specific extras
+(`platforms`, `metadata.hermes.tags`, `requires_toolsets`).
+
+Rather than copying the file, generate it once and point Hermes at the
+directory, so a single artifact serves every agent:
+
+```bash
+mkdir -p skills/android-harness
+android-harness --skill > skills/android-harness/SKILL.md
+```
+
+Then add to Hermes' `config.yaml` (`%LOCALAPPDATA%\hermes\config.yaml` on
+Windows) — **merge into the existing `skills:` block, don't append a second one**:
+
+```yaml
+skills:
+  external_dirs:
+    - E:/GIT/android-harness/skills
+```
+
+External dirs are read-only to Hermes, which is what you want: its
+self-improvement loop cannot rewrite a generated artifact behind your back.
+
+Two things worth knowing about the split:
+
+- **Hermes routes on `description` alone and truncates it to 57 characters**,
+  while Claude Code reads `description` + `when_to_use`. That is why the
+  description here is deliberately short and the trigger phrases live in
+  `when_to_use` and in the body's `## When to Use` section.
+- `allowed-tools` is enforced by Claude Code and treated as informational by
+  Hermes, so carrying it in one shared file is safe.
+
+`skills/` is gitignored: `--skill` bakes in this machine's absolute path, so the
+output is per-machine. Regenerate rather than commit it.
+
 ## 5. Optional: the MCP server
 
 For MCP clients that cannot pipe a program in:

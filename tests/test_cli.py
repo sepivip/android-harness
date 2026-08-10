@@ -101,17 +101,53 @@ def test_skill_name_and_description_respect_the_documented_limits():
     assert len(SKILL_NAME) <= 64
     assert SKILL_NAME == SKILL_NAME.lower()
     assert all(c.isalnum() or c == "-" for c in SKILL_NAME)
-    assert 0 < len(SKILL_DESCRIPTION) <= 1024
-    # Belt and braces: these load as folded block scalars, but must also be
-    # safe as PLAIN scalars. ": " in a plain scalar silently destroys the value.
-    for text in (SKILL_DESCRIPTION, SKILL_WHEN_TO_USE):
-        assert ": " not in text, f"': ' would break a plain YAML scalar: {text!r}"
-    # name + description + when_to_use is truncated from the END at ~1536 chars.
+    # Hermes truncates the description to 57 chars + "..." in its skill index,
+    # so a long trigger-stuffed description is decapitated there. Claude Code
+    # still gets full coverage because it also reads when_to_use.
+    assert 0 < len(SKILL_DESCRIPTION) <= 57, (
+        f"description is {len(SKILL_DESCRIPTION)} chars; Hermes truncates at 57"
+    )
+    assert SKILL_DESCRIPTION.endswith("."), "Hermes house style: one sentence"
+    assert len(SKILL_WHEN_TO_USE) > 100, "trigger phrases belong in when_to_use"
+    # Claude Code's listing (name + description + when_to_use) truncates at ~1536.
     listing = f"{SKILL_NAME}{SKILL_DESCRIPTION}{SKILL_WHEN_TO_USE}"
     assert len(listing) <= 1536, f"listing would be truncated ({len(listing)})"
-    for token in ("<", ">"):
-        assert token not in SKILL_DESCRIPTION, "XML-ish tokens are rejected"
-        assert token not in SKILL_WHEN_TO_USE, "XML-ish tokens are rejected"
+    # Belt and braces: ": " in a plain YAML scalar silently destroys the value.
+    for text in (SKILL_DESCRIPTION, SKILL_WHEN_TO_USE):
+        assert ": " not in text, f"': ' would break a plain YAML scalar: {text!r}"
+        for token in ("<", ">"):
+            assert token not in text, "XML-ish tokens are rejected"
+
+
+def test_skill_document_carries_the_fields_both_harnesses_need():
+    """One artifact serves Claude Code and Hermes; neither may lose its keys."""
+    from android_harness.cli import skill_document
+
+    doc = skill_document(command="ah")
+    for field in (
+        "name:",
+        "description:",
+        "when_to_use:",  # Claude Code routing
+        "version:",
+        "license:",
+        "platforms: [windows]",  # Hermes platform gating
+        "allowed-tools:",  # Claude Code pre-approval
+        "metadata:",
+        "hermes:",
+        "requires_toolsets: [terminal]",
+    ):
+        assert field in doc, f"missing {field!r}"
+
+
+def test_skill_body_documents_triggers_for_harnesses_that_ignore_when_to_use():
+    """Hermes reads only the description for routing, then the body once
+    activated — so the triggers must also exist as a body section."""
+    from android_harness.cli import skill_document
+
+    doc = skill_document(command="ah")
+    assert "## When to Use" in doc
+    assert "Don't use for" in doc
+    assert "## Verification" in doc
 
 
 def test_skill_document_carries_the_safety_rules_the_agent_must_follow():

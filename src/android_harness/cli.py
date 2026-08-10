@@ -7,6 +7,7 @@ import shutil
 import sys
 import time
 
+from . import __version__
 from .adb import Adb
 from .config import load_config
 from .doctor import format_report, run_checks
@@ -18,29 +19,27 @@ from .verbs import Harness
 
 SKILL_NAME = "android-harness"
 
-# The listing (name + description + when_to_use) is ALL Claude sees before
-# deciding to invoke a skill, and it is truncated from the end at ~1536 chars.
-# So the action goes first and the user's own phrasings go next.
-# These are emitted as YAML folded block scalars (verified to load correctly),
-# and additionally kept free of ": " so they would survive as plain scalars too.
-# That second belt matters: a plain scalar containing ": " is read as a nested
-# mapping and the value is silently lost, leaving a skill that loads but reports
-# its own name as its description and can therefore never be discovered. We hit
-# exactly that on the first install. Enforced by a test.
-SKILL_DESCRIPTION = (
-    "Drive the user's real Android phone from this PC over ADB — open apps, read "
-    "the screen, tap, type, swipe, and navigate multi-step flows. Use whenever the "
-    "user wants something done ON their phone, such as \"open X on my phone\", "
-    "\"what's on my phone screen\", \"check my phone\", \"tap that\", \"navigate to "
-    "X in Maps\", reading a notification or SMS, or any task that only exists in a "
-    "mobile app. Requires a USB-connected Android device with USB debugging "
-    "authorised."
-)
+# One artifact serves Claude Code AND Nous Research's Hermes agent, which use
+# the same SKILL.md standard but route differently:
+#   * Claude Code matches on description + when_to_use (both sit in its listing).
+#   * Hermes matches on description ALONE and truncates it to 57 chars + "..."
+#     in its skill index.
+# So the description stays inside 57 characters and the trigger phrases live in
+# when_to_use (which Claude Code reads and Hermes harmlessly ignores) and in the
+# body's "When to Use" section (which Hermes reads once activated).
+#
+# Both strings are also kept free of ": " — a plain YAML scalar containing it is
+# read as a nested mapping and the value is silently lost, leaving a skill that
+# loads but reports its own name as its description and can never be discovered.
+# We shipped exactly that bug once. Enforced by a test.
+SKILL_DESCRIPTION = "Drive an Android phone over ADB — tap, type, read."
 
 SKILL_WHEN_TO_USE = (
-    "Trigger on phrasings like — my phone, on the phone, on my Android, open an "
-    "app on my phone, what does my phone say, tap/type/swipe on the phone, phone "
-    "screenshot, navigate in Maps, read my notifications, check a mobile-only app."
+    "Use whenever the user wants something done ON their phone — open an app on "
+    "my phone, what's on my phone screen, check my phone, tap that, type that on "
+    "the phone, swipe, take a phone screenshot, navigate to somewhere in Maps, "
+    "read my notifications or an SMS, or any task that only exists in a "
+    "mobile-only app. Needs a USB-connected Android with USB debugging authorised."
 )
 
 SKILL_BODY = """\
@@ -48,6 +47,16 @@ SKILL_BODY = """\
 
 Drive a real Android phone from this PC over ADB. Nothing is installed on the
 phone.
+
+## When to Use
+
+- The user asks for something to happen ON their phone: open an app, read the
+  screen, tap, type, swipe, navigate a flow.
+- The task only exists in a mobile app (no web or desktop equivalent).
+- The user wants to read a notification, an SMS, or an app's on-screen state.
+
+Don't use for: anything achievable on the desktop or the web — those are
+faster, cheaper and need no device. This is for phone-only work.
 
 ## Usage
 
@@ -96,6 +105,23 @@ full tree, `rung=4` for OCR. Every observation reports its cost in
 The harness never enables debugging or authorises itself. If `--doctor` reports
 the device is `unauthorized`, STOP and ask the user to tap "Allow" on the phone
 (ticking "Always allow from this computer"). Never retry it in a loop.
+
+## Pitfalls
+
+- Every command here is non-interactive. Nothing prompts on stdin, so it is
+  safe to run from a harness with no TTY.
+- Where no console is available to answer an approval prompt, the safety gate
+  **denies** rather than proceeding. If a gated action fails with
+  `GateDeniedError` in an unattended run, that is the gate working — relay it
+  to the human instead of retrying.
+- `--doctor` first whenever behaviour looks strange; it names the cause rather
+  than leaving you guessing.
+
+## Verification
+
+After any action, `observe()` again and confirm the screen changed as expected.
+The capture is the ground truth — never assume a tap landed. Each run also
+writes a self-contained HTML replay under `runs/` showing what was seen and done.
 """
 
 
@@ -150,9 +176,19 @@ def skill_document(command: str | None = None) -> str:
         [
             "---",
             f"name: {SKILL_NAME}",
-            _yaml_folded("description", SKILL_DESCRIPTION),
+            f'description: "{SKILL_DESCRIPTION}"',
             _yaml_folded("when_to_use", SKILL_WHEN_TO_USE),
+            f"version: {__version__}",
+            "license: MIT",
+            # Honoured by Hermes' platform gating; ignored elsewhere.
+            "platforms: [windows]",
+            # Recognised by Claude Code (pre-approves the command); Hermes reads
+            # it as an informational field only, so it is safe to carry in both.
             f'allowed-tools: "Bash({command} *)"',
+            "metadata:",
+            "  hermes:",
+            "    tags: [android, adb, phone, device-control, automation]",
+            "    requires_toolsets: [terminal]",
             "---",
             "",
         ]

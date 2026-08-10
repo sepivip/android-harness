@@ -15,6 +15,12 @@
 /config/session-ledger.json
 *.ledger
 
+# Generated skill artifacts. `--skill` bakes in this machine's absolute
+# invocation path, so the output is per-machine and must never be committed
+# (Hermes' own authoring rules call a machine-local path in a shared skill
+# "an instant review flag"). Regenerate with: android-harness --skill
+/skills/
+
 # Vendored native binaries — users supply their own pinned platform-tools
 /vendor/platform-tools/
 /vendor/scrcpy-server*
