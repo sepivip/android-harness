@@ -1,6 +1,10 @@
 # Installing android-harness
 
-Two things only you can do — connect the phone, and register the skill.
+**Fastest path: paste the setup prompt from the [README](README.md#setup-prompt)
+into your agent** — it does everything below except the two steps that need
+your hands (enabling USB debugging, and tapping "Allow" on the phone).
+
+The manual steps follow, for when you'd rather drive.
 
 ## 1. Install the package
 

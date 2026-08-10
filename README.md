@@ -17,6 +17,46 @@ read screens, tap, navigate flows end to end.
 It is a **personal-agent** tool: it runs against your daily-driver phone with
 your real accounts, so the safety layer is a first-class part of the design.
 
+## Setup prompt
+
+Paste this into Claude Code, Codex, or Hermes. It does everything except the
+two steps only you can do.
+
+```text
+Set up android-harness for me. Clone https://github.com/sepivip/android-harness
+into ~/.android-harness (its canonical home) and read install.md first.
+
+Install it: prefer `uv sync --group dev`; if uv isn't on PATH, look for it in
+%LOCALAPPDATA%\hermes\bin or fall back to
+`python -m venv .venv && .venv/Scripts/pip install -e .`
+
+Then configure it FOR me rather than asking me to:
+- Find a real adb.exe (platform-tools, an Android SDK, or the one bundled with
+  scrcpy) and use its absolute path — never bare `adb` from PATH, because
+  Android Studio, scrcpy and BlueStacks each ship their own and whichever
+  starts the server first owns it.
+- Run `adb devices` and use the serial you find.
+- Write both into config/device-profile.toml, copied from the .example.
+
+Two things only I can do — walk me through them and wait for me:
+1. On the phone: Settings > About > tap Build number 7x, then Developer
+   options > USB debugging. Plug in with a DATA cable, not charge-only.
+2. Tap "Allow" on the USB debugging prompt and tick "Always allow from this
+   computer". Never retry this in a loop — it needs my hands.
+
+Verify with `android-harness --doctor` and show me the output. Every check maps
+to a real Windows-specific failure, so don't hand-wave a FAIL.
+
+Then register it as a skill so you reach for it automatically:
+  android-harness --skill > ~/.claude/skills/android-harness/SKILL.md
+(For Codex use ${CODEX_HOME:-$HOME/.codex}/skills/android-harness/, and for
+Hermes use %LOCALAPPDATA%\hermes\skills\mobile\android-harness/.)
+
+Finally, as a harmless demo that it actually works: open Settings on the phone,
+`observe(rung=2)`, print the receipt and the first few elements, then press
+home. Don't tap anything consequential.
+```
+
 ## Quick start
 
 1. Copy the device profile template and fill in your values:
