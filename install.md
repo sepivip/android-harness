@@ -6,33 +6,18 @@ and tapping "Allow" on the phone).
 
 ## Setup prompt
 
+Paste this into Claude Code, Codex or Hermes:
+
 ```text
-Set up android-harness for me. Clone https://github.com/sepivip/android-harness
-into ~/.android-harness and read install.md first.
+Set up android-harness for me: clone https://github.com/sepivip/android-harness
+and follow its install.md.
 
-Install it: prefer `uv sync --group dev`; if uv isn't on PATH, look in
-%LOCALAPPDATA%\hermesin, or fall back to
-`python -m venv .venv && .venv/Scripts/pip install -e .`
+It auto-detects adb and my phone, so don't write a config file.
 
-Two things only I can do — walk me through them and wait for me:
-1. On the phone: Settings > About > tap Build number 7x, then Developer
-   options > USB debugging. Plug in with a DATA cable, not charge-only.
-2. Tap "Allow" on the USB debugging prompt and tick "Always allow from this
-   computer". Never retry this in a loop — it needs my hands.
-
-Then run `android-harness --doctor` and show me the output. It finds adb and
-my device on its own, so don't write a config file unless doctor tells you the
-setup is ambiguous (several phones, or several adb binaries). Every check maps
-to a real Windows-specific failure, so don't hand-wave a FAIL.
-
-Register it as a skill so you reach for it automatically:
-  android-harness --skill > ~/.claude/skills/android-harness/SKILL.md
-(Codex: ${CODEX_HOME:-$HOME/.codex}/skills/android-harness/ — Hermes:
-%LOCALAPPDATA%\hermes\skills\mobilendroid-harness\)
-
-Finally, as a harmless demo: open Settings on the phone, `observe(rung=2)`,
-print the receipt and the first few elements, then press home. Don't tap
-anything consequential.
+Two steps need my hands — walk me through them and wait for me: enabling USB
+debugging on the phone, and tapping "Allow" on the prompt (never retry that in
+a loop). Then verify with `android-harness --doctor` and register it as a skill
+so you reach for it automatically.
 ```
 
 The manual steps follow, for when you'd rather drive.
