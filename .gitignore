@@ -1,0 +1,64 @@
+# ── android-harness: keep private data & binaries out of history ──────────────
+# Rule: anything identifying the user's device, apps, or activity is NEVER
+# committed. Each ignored file has a committed *.example template.
+
+# Local device profile (holds the real serial + pinned adb path)
+/config/device-profile.toml
+
+# Real safety policy (holds the user's actual app allowlists)
+/config/policy.toml
+
+# Agent-discovered deep links (may reveal which apps the user drives)
+/config/links.toml
+
+# Reversible-session ledger (runtime state)
+/config/session-ledger.json
+*.ledger
+
+# Vendored native binaries — users supply their own pinned platform-tools
+/vendor/platform-tools/
+/vendor/scrcpy-server*
+*.exe
+*.dll
+*.jar
+
+# Captured artifacts: screenshots, trees, OCR dumps, recordings, replays
+/runs/
+/captures/
+*.png
+*.jpg
+*.webp
+*.mp4
+*.uix
+*.xml.dump
+replay-*.html
+!docs/**/*.png            # allow doc illustrations if we add them deliberately
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.uv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Node (MCP server tooling, if any)
+node_modules/
+.pnpm-store/
+
+# OS / editor
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# Scratch
+/scratch/
+/tmp/
+*.log

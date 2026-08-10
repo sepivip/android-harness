@@ -1,0 +1,30 @@
+# android-harness — safety policy TEMPLATE
+# Copy to `policy.toml` (gitignored) and tune to your risk tolerance.
+# The gate is enforced in the harness core, not in the model's prompt.
+
+[gate]
+# off      — never block (not recommended on a personal phone)
+# confirm  — block irreversible actions until you Approve via Windows toast
+# dry-run  — log what WOULD happen, perform nothing
+mode = "confirm"
+
+# Words that, seen on the screen at the moment of an action, mark it irreversible.
+danger_lexicon = [
+  "pay", "send", "confirm", "buy", "purchase", "transfer",
+  "delete", "remove", "uninstall", "erase", "factory reset",
+]
+
+[packages]
+# Glob-matched package names.
+# confirm — always require approval before touching these
+confirm = ["*bank*", "com.*.wallet", "*.messaging", "com.android.vending"]
+# deny — never touch, even with approval
+deny = []
+
+[redaction]
+# Matches are redacted in logs and the HTML replay, and withheld from the model
+# unless you explicitly ask for the value in that moment.
+patterns = [
+  "\\b\\d{4,8}\\b",        # OTP-like codes
+  "iban", "card", "cvv", "password", "seed phrase",
+]

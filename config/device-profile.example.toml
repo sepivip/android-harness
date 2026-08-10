@@ -1,0 +1,29 @@
+# android-harness — device profile TEMPLATE
+# Copy to `device-profile.toml` (gitignored) and fill in YOUR values.
+# Never commit the real file: the serial uniquely identifies your phone.
+
+[adb]
+# Absolute path to a pinned platform-tools adb.exe (>= 37.0.0).
+# AdbWinApi.dll and AdbWinUsbApi.dll must sit beside it.
+# Do NOT resolve adb from PATH — another app's adb may own the server.
+exe = "C:\\tools\\platform-tools\\adb.exe"
+
+# Optional: run a private adb server so BlueStacks/Studio/etc. can't collide.
+# server_port = 5038
+
+[device]
+# Your device serial, from `adb devices`. Example is a placeholder.
+serial = "REPLACE_WITH_YOUR_SERIAL"
+
+# Optional friendly name (shown in doctor / replay).
+name = "my phone"
+
+[transport]
+# "usb" (default, recommended) or "wireless".
+# Wireless is gated: refused on non-loopback networks if the device security
+# patch is older than 2026-05-01 (CVE-2026-0073). USB is the default.
+mode = "usb"
+
+[capture]
+# Long-edge pixels for the downscaled frame the model reasons over.
+long_edge = 1092
