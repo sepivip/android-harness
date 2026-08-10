@@ -42,7 +42,9 @@ def check_adb_pinned(cfg: Config, adb: Adb) -> Check:
         version = adb.text("version").splitlines()[0]
     except HarnessError as exc:
         return Check("adb runs", False, str(exc))
-    return Check("adb pinned", True, f"{cfg.adb_exe.name} — {version}")
+    return Check(
+        f"adb ({cfg.source})", True, f"{cfg.adb_exe} — {version} — device {cfg.serial}"
+    )
 
 
 def check_device_ready(adb: Adb) -> Check:

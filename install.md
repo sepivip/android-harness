@@ -1,8 +1,39 @@
 # Installing android-harness
 
-**Fastest path: paste the setup prompt from the [README](README.md#setup-prompt)
-into your agent** — it does everything below except the two steps that need
-your hands (enabling USB debugging, and tapping "Allow" on the phone).
+**Fastest path: paste the setup prompt below into your agent** — it does
+everything except the two steps that need your hands (enabling USB debugging,
+and tapping "Allow" on the phone).
+
+## Setup prompt
+
+```text
+Set up android-harness for me. Clone https://github.com/sepivip/android-harness
+into ~/.android-harness and read install.md first.
+
+Install it: prefer `uv sync --group dev`; if uv isn't on PATH, look in
+%LOCALAPPDATA%\hermesin, or fall back to
+`python -m venv .venv && .venv/Scripts/pip install -e .`
+
+Two things only I can do — walk me through them and wait for me:
+1. On the phone: Settings > About > tap Build number 7x, then Developer
+   options > USB debugging. Plug in with a DATA cable, not charge-only.
+2. Tap "Allow" on the USB debugging prompt and tick "Always allow from this
+   computer". Never retry this in a loop — it needs my hands.
+
+Then run `android-harness --doctor` and show me the output. It finds adb and
+my device on its own, so don't write a config file unless doctor tells you the
+setup is ambiguous (several phones, or several adb binaries). Every check maps
+to a real Windows-specific failure, so don't hand-wave a FAIL.
+
+Register it as a skill so you reach for it automatically:
+  android-harness --skill > ~/.claude/skills/android-harness/SKILL.md
+(Codex: ${CODEX_HOME:-$HOME/.codex}/skills/android-harness/ — Hermes:
+%LOCALAPPDATA%\hermes\skills\mobilendroid-harness\)
+
+Finally, as a harmless demo: open Settings on the phone, `observe(rung=2)`,
+print the receipt and the first few elements, then press home. Don't tap
+anything consequential.
+```
 
 The manual steps follow, for when you'd rather drive.
 
