@@ -200,11 +200,12 @@ USAGE = """\
 android-harness — drive a real Android phone from Windows over ADB
 
   android-harness --doctor        verify the whole chain
-  android-harness --skill         print the agent skill body
+  android-harness --skill         print the agent skill document
+  android-harness --skill --portable   ... with a portable command, for sharing
   android-harness <<'PY' ... PY   run a script with helpers in scope
 """
 
-KNOWN_FLAGS = {"--doctor", "--skill", "--help", "-h"}
+KNOWN_FLAGS = {"--doctor", "--skill", "--portable", "--help", "-h"}
 
 
 def read_script(stream=None) -> str:
@@ -252,7 +253,11 @@ def main(argv: list[str] | None = None) -> int:
         print(USAGE)
         return 0
     if "--skill" in args:
-        print(skill_document())
+        # --portable emits a shareable copy: the bare command name instead of
+        # this machine's absolute path, so the file can be committed and
+        # installed by others. Hermes' authoring rules call a machine-local
+        # path in a shared skill "an instant review flag".
+        print(skill_document(command=SKILL_NAME if "--portable" in args else None))
         return 0
 
     cfg = load_config()

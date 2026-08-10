@@ -130,6 +130,27 @@ Two things worth knowing about the split:
 `skills/` is gitignored: `--skill` bakes in this machine's absolute path, so the
 output is per-machine. Regenerate rather than commit it.
 
+### Installing from GitHub (either agent)
+
+Hermes' Skills Hub probes `skills/`, `.agents/skills/` and **`.claude/skills/`**
+in any GitHub repo, so Claude Code's layout is a first-class install source
+there — not a coincidence. This repo therefore commits a **portable** copy at
+`.claude/skills/android-harness/SKILL.md` (bare `android-harness` command, no
+machine paths), which makes one commit installable by both ecosystems:
+
+```bash
+hermes skills install sepivip/android-harness/android-harness
+```
+
+Regenerate that copy after changing the skill text:
+
+```bash
+android-harness --skill --portable > .claude/skills/android-harness/SKILL.md
+```
+
+It assumes `android-harness` is on PATH. For a local install where it is not,
+use plain `--skill`, which resolves the absolute path for this machine.
+
 ## 5. Optional: the MCP server
 
 For MCP clients that cannot pipe a program in:
