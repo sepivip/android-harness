@@ -51,8 +51,19 @@ def is_ascii_typable(text: str) -> bool:
 UNTYPABLE_CHARS = "%"
 
 
+def quote_for_device(value: str) -> str:
+    """Quote `value` as ONE argument for the device's shell.
+
+    adb joins shell arguments into a single command string, so anything
+    unquoted is re-parsed on the phone: a space splits the argument and an
+    ampersand backgrounds the command. Deep-link URIs routinely contain both.
+    `'\\''` is the POSIX close-escape-reopen idiom for an embedded quote.
+    """
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
 def escape_for_input(text: str) -> str:
-    """Quote `text` as a single argument for the device's shell.
+    """Quote `text` as a single argument for `input text`.
 
     Measured on the reference device: with proper single-quoting, spaces work
     directly (no %s needed) and glob metacharacters stop expanding --
@@ -60,7 +71,7 @@ def escape_for_input(text: str) -> str:
     Nothing is silently stripped; characters that cannot be typed faithfully
     raise in `type_text` instead.
     """
-    return "'" + text.replace("'", "'\\''") + "'"
+    return quote_for_device(text)
 
 
 def untypable_characters(text: str) -> str:
@@ -212,8 +223,17 @@ class Harness:
         """
         self._gate("launch", uri or package)
         if uri:
+            # The URI MUST be quoted: adb concatenates shell arguments, so an
+            # unquoted "&" (ubiquitous in deep links) would background the
+            # command on the device and silently launch nothing.
             self.adb.shell(
-                "am", "start", "-a", "android.intent.action.VIEW", "-d", uri, package
+                "am",
+                "start",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                quote_for_device(uri),
+                package,
             )
             return
         resolved = self.adb.shell(

@@ -34,8 +34,27 @@ DEFAULT_LEXICON = [
     "uninstall",
     "erase",
     "factory reset",
+    # Permission and privilege grants. Found in real use: a Maps location
+    # dialog sailed straight past the gate, so an unsupervised agent could
+    # silently hand an app permanent access to the user's location.
+    "grant",
+    "permission",
 ]
-DEFAULT_CONFIRM_PACKAGES = ["*bank*", "com.*.wallet", "*.messaging"]
+
+#: The system permission and install UIs are ALWAYS confirm-worthy, whatever
+#: wording they use. Matching the package rather than the words is precise:
+#: it catches every permission dialog and produces no false positives
+#: elsewhere, unlike putting a word as common as "allow" in the lexicon.
+PERMISSION_PACKAGES = [
+    "*permissioncontroller*",
+    "*packageinstaller*",
+]
+DEFAULT_CONFIRM_PACKAGES = [
+    "*bank*",
+    "com.*.wallet",
+    "*.messaging",
+    *PERMISSION_PACKAGES,
+]
 # Patterns must capture the SECRET, not its label. A bare "password" pattern
 # turns "password: hunter2" into "[redacted]: hunter2" -- masking the harmless
 # word and publishing the secret. Group 2 is what gets replaced.

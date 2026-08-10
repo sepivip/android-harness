@@ -128,6 +128,30 @@ def test_missing_policy_file_falls_back_to_safe_defaults(tmp_path):
     assert classify(policy, action="tap", label="Pay now", package="com.x") == "confirm"
 
 
+def test_permission_dialogs_require_approval():
+    """Found in real use: a Maps location dialog sailed past the gate, so an
+    agent could have granted permanent location access unsupervised."""
+    policy = default_policy()
+    for package in (
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.google.android.packageinstaller",
+    ):
+        assert (
+            classify(policy, action="tap", label="While using the app", package=package)
+            == "confirm"
+        ), package
+
+
+def test_permission_gate_does_not_overtrigger_on_ordinary_apps():
+    """Matching the package, not the word "allow", keeps this precise."""
+    policy = default_policy()
+    for package in ("com.android.settings", "com.google.android.apps.maps", "com.x"):
+        assert (
+            classify(policy, action="tap", label="Allow", package=package) == "allow"
+        ), package
+
+
 def test_partial_policy_file_keeps_defaults_rather_than_disabling_the_gate(tmp_path):
     """A file with only `mode` used to yield empty lists, so everything was
     classified 'allow' while the config claimed to be confirming."""

@@ -72,7 +72,41 @@ android-harness — drive a real Android phone from Windows over ADB
 KNOWN_FLAGS = {"--doctor", "--skill", "--help", "-h"}
 
 
+def read_script(stream=None) -> str:
+    """Read the agent's program from stdin as UTF-8, always.
+
+    Agent scripts legitimately contain non-ASCII string literals (a Georgian
+    search query, an emoji). Python decodes stdin with the console code page --
+    cp1252 here -- which turns those bytes into lone surrogates, and compiling
+    the result dies with "surrogates not allowed" before a single line runs.
+    Reading the raw buffer bypasses the console's encoding entirely.
+    """
+    stream = stream if stream is not None else sys.stdin
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        return buffer.read().decode("utf-8", errors="replace")
+    return stream.read()  # already-decoded stream (tests, pipes set up by callers)
+
+
+def _force_utf8_io() -> None:
+    """Make stdout/stderr UTF-8 regardless of the Windows console code page.
+
+    Measured: a default Windows console gives cp1252, so an agent script that
+    prints a Georgian label (or a curly apostrophe, or "17·km") does not merely
+    render badly -- it raises UnicodeEncodeError and kills the whole run. The
+    accessibility tree itself is clean UTF-8; only the terminal was lossy.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except (ValueError, OSError):  # pragma: no cover - exotic streams
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_io()
     args = list(sys.argv[1:] if argv is None else argv)
 
     unknown = [a for a in args if a.startswith("-") and a not in KNOWN_FLAGS]
@@ -97,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     # Read the agent's program BEFORE any device work. Belt-and-braces against
     # a subprocess draining stdin (adb now uses stdin=DEVNULL, but this also
     # means a device failure cannot lose the script the user already typed).
-    source = sys.stdin.read()
+    source = read_script()
     if not source.strip():
         print(
             "no script on stdin — pipe one in, e.g.\n\n"

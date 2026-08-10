@@ -187,6 +187,18 @@ def test_launch_prefers_deep_link_when_uri_given():
     assert "android.intent.action.VIEW" in joined and "myapp://home" in joined
 
 
+def test_launch_quotes_the_uri_for_the_device_shell():
+    """adb concatenates shell args, so an unquoted & backgrounds the command on
+    the phone and nothing launches. Deep links contain & and spaces routinely."""
+    adb = FakeAdb()
+    uri = "google.navigation:q=Some Place&mode=d"
+    _h(adb).launch("com.google.android.apps.maps", uri=uri)
+    sent = [c for c in adb.calls if c.startswith("am start")][0]
+    assert f"'{uri}'" in sent, f"uri was not quoted: {sent}"
+    # The raw & must never appear outside the quotes.
+    assert sent.count("'") >= 2
+
+
 def test_launch_without_uri_resolves_launcher_activity():
     adb = FakeAdb()
     _h(adb).launch("com.x")

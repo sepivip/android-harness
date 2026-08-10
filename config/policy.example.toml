@@ -15,12 +15,22 @@ mode = "confirm"
 danger_lexicon = [
   "pay", "send", "confirm", "buy", "purchase", "transfer",
   "delete", "remove", "uninstall", "erase", "factory reset",
+  "grant", "permission",
 ]
 
 [packages]
-# Glob-matched package names.
-# confirm — always require approval before touching these
-confirm = ["*bank*", "com.*.wallet", "*.messaging", "com.android.vending"]
+# Glob-matched package names, matched against the FOREGROUND app.
+# confirm — always require approval before touching these.
+#
+# The permission and installer UIs are matched by package rather than by
+# wording: that catches every permission dialog whatever it says, without
+# putting a word as common as "allow" into the lexicon. Granting an app a
+# permission is arguably the most consequential thing an unsupervised agent
+# can do to a personal phone.
+confirm = [
+  "*bank*", "com.*.wallet", "*.messaging", "com.android.vending",
+  "*permissioncontroller*", "*packageinstaller*",
+]
 # deny — never touch, even with approval
 deny = []
 
