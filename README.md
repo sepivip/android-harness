@@ -5,7 +5,23 @@ installed on the phone**.
 
 Works with **Claude Code**, **Codex**, and **Hermes**.
 
-## Quick start
+## Setup in one prompt
+
+Paste this into Claude Code, Codex or Hermes and it installs itself:
+
+```text
+Set up android-harness for me: clone https://github.com/sepivip/android-harness
+and follow its install.md.
+
+It auto-detects adb and my phone, so don't write a config file.
+
+Two steps need my hands — walk me through them and wait for me: enabling USB
+debugging on the phone, and tapping "Allow" on the prompt (never retry that in
+a loop). Then verify with `android-harness --doctor` and register it as a skill
+so you reach for it automatically.
+```
+
+## Or do it yourself
 
 Plug the phone in, enable **Settings → Developer options → USB debugging**, and
 tap **Allow** when it asks. Then:
@@ -50,9 +66,6 @@ android-harness --skill > ~/.claude/skills/android-harness/SKILL.md
 The CLI prints its own skill document, so the instructions can't drift from the
 code — re-run it after a pull. Codex and Hermes paths are in
 [install.md](install.md).
-
-Prefer to have an agent set it all up? Paste the
-[setup prompt](install.md#setup-prompt) instead.
 
 ## How it works
 
