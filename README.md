@@ -3,8 +3,8 @@
 Let your agent drive your Android phone — from Windows, over ADB, with **nothing
 installed on the phone**.
 
-> **Status: v1 working.** Tier 0 (pure ADB). 113 unit tests and 8 acceptance
-> criteria pass against a real device.
+> **Status: v1 working.** Tier 0 (pure ADB). 155 unit tests and 12 device tests
+> pass against a real device.
 > [Spec](docs/superpowers/specs/2026-08-10-android-harness-design.md) ·
 > [Plan](docs/superpowers/plans/2026-08-10-android-harness-v1.md)
 
@@ -60,6 +60,19 @@ your real accounts, so the safety layer is a first-class part of the design.
 
 Every run writes a self-contained HTML replay to `runs/<timestamp>/replay.html`
 and restores every device setting it changed.
+
+## Register it as an agent skill
+
+So an agent reaches for the phone on its own (and you get `/android-harness`):
+
+```bash
+mkdir -p ~/.claude/skills/android-harness
+android-harness --skill > ~/.claude/skills/android-harness/SKILL.md
+```
+
+The CLI **prints its own skill document**, with this machine's invocation path
+baked in, so the registered copy cannot drift from the code — re-run it after a
+pull. Full steps and Codex instructions in [install.md](install.md).
 
 ## The perception ladder
 

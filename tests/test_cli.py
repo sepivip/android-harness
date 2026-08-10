@@ -35,6 +35,65 @@ def test_help_lists_the_three_modes(capsys):
     assert "<<'PY'" in USAGE
 
 
+def test_skill_document_is_a_valid_installable_skill_file():
+    """`--skill > SKILL.md` must produce something Claude Code can index.
+
+    Without YAML frontmatter the skill has no description, and the description
+    is the ONLY thing Claude sees when deciding whether to reach for it.
+    """
+    from android_harness.cli import SKILL_NAME, skill_document
+
+    doc = skill_document(command="/path/to/android-harness")
+    lines = doc.splitlines()
+
+    assert lines[0] == "---", "must open with YAML frontmatter"
+    closing = lines.index("---", 1)
+    frontmatter = dict(
+        line.split(":", 1) for line in lines[1:closing] if ":" in line
+    )
+    keys = {k.strip() for k in frontmatter}
+    assert {"name", "description", "when_to_use", "allowed-tools"} <= keys
+    assert frontmatter["name"].strip() == SKILL_NAME
+    assert "/path/to/android-harness" in doc
+
+
+def test_skill_name_and_description_respect_the_documented_limits():
+    from android_harness.cli import (
+        SKILL_DESCRIPTION,
+        SKILL_NAME,
+        SKILL_WHEN_TO_USE,
+    )
+
+    assert len(SKILL_NAME) <= 64
+    assert SKILL_NAME == SKILL_NAME.lower()
+    assert all(c.isalnum() or c == "-" for c in SKILL_NAME)
+    assert 0 < len(SKILL_DESCRIPTION) <= 1024
+    # name + description + when_to_use is truncated from the END at ~1536 chars.
+    listing = f"{SKILL_NAME}{SKILL_DESCRIPTION}{SKILL_WHEN_TO_USE}"
+    assert len(listing) <= 1536, f"listing would be truncated ({len(listing)})"
+    for token in ("<", ">"):
+        assert token not in SKILL_DESCRIPTION, "XML-ish tokens are rejected"
+        assert token not in SKILL_WHEN_TO_USE, "XML-ish tokens are rejected"
+
+
+def test_skill_document_carries_the_safety_rules_the_agent_must_follow():
+    from android_harness.cli import skill_document
+
+    doc = skill_document(command="ah")
+    assert "FLAG_SECURE" in doc and "respected, not" in doc
+    assert "ASCII-only" in doc
+    assert "gated" in doc
+    assert "unauthorized" in doc, "the human-only connection step must be stated"
+
+
+def test_skill_document_embeds_the_resolved_command_everywhere():
+    from android_harness.cli import skill_document
+
+    doc = skill_document(command="XYZCMD")
+    assert "{command}" not in doc, "placeholder left unsubstituted"
+    assert doc.count("XYZCMD") >= 3
+
+
 def test_read_script_decodes_utf8_regardless_of_console_codepage():
     """A Georgian string literal in the agent's script must survive.
 

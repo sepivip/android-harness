@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import shutil
 import sys
 import time
 
@@ -15,23 +16,46 @@ from .safety import load_policy
 from .session import Ledger, prepare, restore
 from .verbs import Harness
 
+SKILL_NAME = "android-harness"
+
+# The listing (name + description + when_to_use) is ALL Claude sees before
+# deciding to invoke a skill, and it is truncated from the end at ~1536 chars.
+# So the action goes first and the user's own phrasings go next.
+SKILL_DESCRIPTION = (
+    "Drive the user's real Android phone from this PC over ADB: open apps, read "
+    "the screen, tap, type, swipe and navigate multi-step flows. Use whenever the "
+    "user wants something done ON their phone - \"open X on my phone\", \"what's on "
+    "my phone screen\", \"check my phone\", \"tap that\", \"navigate to X in Maps\", "
+    "read a notification or SMS, or any task that only exists in a mobile app. "
+    "Requires a USB-connected Android device with USB debugging authorised."
+)
+
+SKILL_WHEN_TO_USE = (
+    "Trigger on: my phone, on the phone, on my Android, open an app on my phone, "
+    "what does my phone say, tap/type/swipe on the phone, phone screenshot, "
+    "navigate in Maps, read my notifications, check a mobile-only app."
+)
+
 SKILL_BODY = """\
 # android-harness
 
-Drive a real Android phone from Windows over ADB. Nothing is installed on the
+Drive a real Android phone from this PC over ADB. Nothing is installed on the
 phone.
 
 ## Usage
 
-Pipe a Python program in; helpers are already in scope:
+Pipe a Python program in; helpers are already in scope. One turn = one script =
+one screenshot, so do several steps per invocation rather than one call per tap:
 
-    android-harness <<'PY'
+    {command} <<'PY'
     launch("com.android.settings")
     wait_stable()
     obs = observe(rung=2)
     print(obs.compact)
     tap_text("Network & internet")
     PY
+
+Check the connection first if anything looks wrong: `{command} --doctor`
 
 ## The loop
 
@@ -59,7 +83,53 @@ full tree, `rung=4` for OCR. Every observation reports its cost in
   a clear error — ask the human to type it. Reading non-ASCII works fine.
 - Write helpers you wish existed into `agent-workspace/agent_helpers.py`; they
   are auto-loaded into every later script.
+
+## Connection is the human's job
+
+The harness never enables debugging or authorises itself. If `--doctor` reports
+the device is `unauthorized`, STOP and ask the user to tap "Allow" on the phone
+(ticking "Always allow from this computer"). Never retry it in a loop.
 """
+
+
+def _invocation() -> str:
+    """How to invoke this harness on THIS machine.
+
+    Baked into the generated skill so the installed copy works regardless of
+    where the project lives. Forward slashes throughout: the skill's commands
+    run through Git Bash on Windows.
+    """
+    argv0 = pathlib.Path(sys.argv[0])
+    for candidate in (argv0, argv0.with_suffix(".exe")):
+        if candidate.suffix.lower() == ".exe" and candidate.exists():
+            return candidate.resolve().as_posix()
+    found = shutil.which(SKILL_NAME)
+    if found:
+        return pathlib.Path(found).as_posix()
+    return f"{pathlib.Path(sys.executable).as_posix()} -m android_harness"
+
+
+def skill_document(command: str | None = None) -> str:
+    """A complete, installable SKILL.md: YAML frontmatter plus the body.
+
+    The CLI is the single source of truth for its own instructions, so the
+    registered skill cannot drift from the code -- re-run the install one-liner
+    after a pull and the docs are current.
+    """
+    command = command or _invocation()
+    frontmatter = "\n".join(
+        [
+            "---",
+            f"name: {SKILL_NAME}",
+            f"description: {SKILL_DESCRIPTION}",
+            f"when_to_use: {SKILL_WHEN_TO_USE}",
+            f"allowed-tools: Bash({command} *)",
+            "---",
+            "",
+        ]
+    )
+    return frontmatter + SKILL_BODY.replace("{command}", command)
+
 
 USAGE = """\
 android-harness — drive a real Android phone from Windows over ADB
@@ -117,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
         print(USAGE)
         return 0
     if "--skill" in args:
-        print(SKILL_BODY)
+        print(skill_document())
         return 0
 
     cfg = load_config()
