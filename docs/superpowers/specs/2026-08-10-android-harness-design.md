@@ -70,6 +70,8 @@ All numbers measured on the reference device — **Solana Saga, Android 14 (SDK 
 | Tree distillation (actionable+text only) | 26 KB → **~2 KB (12.6×)** | The tree is *never* sent raw; it is filtered into a set-of-marks list. |
 | `adb shell input text` | ASCII only | Cannot type Georgian/emoji → §6.4 escalation. |
 | `cmd clipboard` (Android 14) | "No shell command implementation" | The no-install clipboard-unicode path is closed on this OS. |
+| `OcrEngine.AvailableRecognizerLanguages` | **`en-US` only** (1 language) | Rung 4 is English-only; Georgian text comes from the tree, not OCR (§5). |
+| `exec-out screencap -p` PNG signature | `89 50 4E 47 0D 0A 1A 0A` (clean) | Confirms `exec-out` avoids the pty `0x0d` corruption; `shell` does not. |
 
 ### Windows-specific hazards (each becomes a `doctor` check)
 
@@ -137,7 +139,9 @@ Escalate only on an explicit trigger. **Every `observe()` returns a receipt: `{r
 | **1** Pixels | The frame the model reasons over | `exec-out screencap -p`, Pillow-resize long edge → 1092 px | ~350 ms | ~700 | Default |
 | **2** Set-of-Mark | Numbered boxes on the frame + compact JSON of tappables | Rung-3 tree filtered to `clickable\|editable\|scrollable\|focusable`, indices drawn | +30 ms | +400–1200 | Model must tap precisely; last tap produced no change; text-dense |
 | **3** Semantic tree | Full a11y hierarchy | `exec-out uiautomator dump /dev/tty` (one shot) | ~2.2 s | filtered only | Screenshot ambiguous; need exact bounds |
-| **4** OCR | Text when the tree is empty | **`Windows.Media.Ocr`** (WinRT, offline, in-box, Georgian included) over the rung-1 frame | ~150 ms | +200–600 | Tree ≤3 nodes / one opaque node (Canvas, Unity, Flutter, unlabeled WebView, merged Compose) |
+| **4** OCR | Text when the tree is empty | **`Windows.Media.Ocr`** (WinRT, offline, in-box, zero install) over the rung-1 frame | ~150 ms | +200–600 | Tree ≤3 nodes / one opaque node (Canvas, Unity, Flutter, unlabeled WebView, merged Compose) |
+
+> **OCR language limit (measured 2026-08-10).** `OcrEngine.AvailableRecognizerLanguages` on this host returns exactly **one** language: `en-US`. Windows OCR ships a limited recognizer set and **does not cover Georgian**. This is a smaller problem than it sounds: in normal Android apps, Georgian text reaches us as **real UTF-8 strings from the rung-3 tree**, not from pixels — OCR is only the fallback for canvas/game/unlabeled-WebView screens. Consequence: **rung 4 is English-only in practice.** If a Georgian *canvas* screen ever needs reading, that requires an optional Tesseract `kat` install — deferred to v2, not a v1 dependency. `doctor` reports the available OCR languages so this is never a silent surprise.
 | **5** Crop & zoom | Re-read a sub-rect at native res | Crop rung-1 frame to a bbox, no rescale | ~10 ms | +150–400 | "Can't read that" / hit target <44 px |
 
 ### Hard rules
@@ -268,7 +272,7 @@ Enforcement points: every `tap`/`type`/`launch` passes through the gate; every p
 
 ## 10. Out-of-the-box ideas (v1 unless marked)
 
-1. **Windows-native OCR, zero deps** — `Windows.Media.Ocr`, offline, in-box, *already speaks Georgian*. Rung 4 with no Tesseract, no download, no cloud, no license question. **(v1)**
+1. **Windows-native OCR, zero deps** — `Windows.Media.Ocr`, offline, in-box: rung 4 with no Tesseract, no model download, no cloud call, no license question. Where phone-harness needed macOS Vision, Windows hands us the equivalent for free. **English-only on this host (measured — see §5);** Georgian arrives via the tree, not OCR. **(v1)**
 2. **Black-frame / capture-protection as a first-class outcome** — §8.2. **(v1)**
 3. **The coordinate contract** — geometry normalized + recorded so a trace recorded on one phone replays on another. **(v1 records; replay-portability v2)**
 4. **Agent-extensible deep-link cookbook** (`links.toml`) — the agent appends every working deep link it discovers; next session starts there. phone-harness's editable-helper idea applied to *knowledge*. **(v1)**
