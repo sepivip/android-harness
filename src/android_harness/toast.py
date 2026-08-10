@@ -41,12 +41,23 @@ $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
 MAX_FIELD = 400
 
 
+def _sanitize(value: str) -> str:
+    """Drop control characters and clamp length.
+
+    XML 1.0 forbids most control characters, so an app label containing one
+    would make LoadXml throw and suppress the toast entirely — letting a
+    hostile label silence the very notification that warns about it.
+    """
+    cleaned = "".join(ch for ch in value if ch >= " " or ch in "\t")
+    return cleaned[:MAX_FIELD]
+
+
 def notify(title: str, body: str) -> bool:
     """Best-effort toast. Returns False if the notification could not be shown."""
     try:
         env = dict(os.environ)
-        env["AH_TOAST_TITLE"] = title[:MAX_FIELD]
-        env["AH_TOAST_BODY"] = body[:MAX_FIELD]
+        env["AH_TOAST_TITLE"] = _sanitize(title)
+        env["AH_TOAST_BODY"] = _sanitize(body)
         proc = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _PS_TOAST],
             capture_output=True,
@@ -65,16 +76,22 @@ def _ask_console(title: str, body: str) -> bool | None:
     """Prompt on the console device, not stdin.
 
     The CLI consumes stdin to read the agent's program, so sys.stdin is never a
-    tty there. Without this, `mode = "confirm"` would degenerate into
-    always-deny and the toast would ask a question nobody could answer.
-    Returns None when no console is available.
+    tty there. Without this, `mode = "confirm"` degenerates into always-deny and
+    the toast asks a question nobody can answer.
+
+    Windows needs the SEPARATE console devices CONIN$/CONOUT$. Opening "CON"
+    read-write raises io.UnsupportedOperation ("not seekable") — and because
+    that subclasses BOTH OSError and ValueError, a broad except silently turns
+    this whole function into a no-op. Returns None when no console exists.
     """
-    for device in ("CON", "/dev/tty"):
+    prompt = f"\n[android-harness] {title}\n  {body}\n  Approve? [y/N] "
+    for out_dev, in_dev in (("CONOUT$", "CONIN$"), ("/dev/tty", "/dev/tty")):
         try:
-            with open(device, "r+", encoding="utf-8", errors="replace") as console:
-                console.write(f"\n[android-harness] {title}\n  {body}\n  Approve? [y/N] ")
-                console.flush()
-                reply = console.readline()
+            with open(out_dev, "w", encoding="utf-8", errors="replace") as out:
+                out.write(prompt)
+                out.flush()
+            with open(in_dev, "r", encoding="utf-8", errors="replace") as src:
+                reply = src.readline()
         except (OSError, ValueError):
             continue
         return reply.strip().lower() in {"y", "yes"}

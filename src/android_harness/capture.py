@@ -26,6 +26,10 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # 2.2s tree dump. So both conditions must hold, and both are deliberately tight.
 UNIQUE_COLOR_FLOOR = 4
 MODAL_COVERAGE_FLOOR = 0.99
+#: Fractions of the frame treated as system chrome and excluded from the
+#: judgement: the status bar and the navigation bar / gesture pill.
+CHROME_TOP_FRACTION = 0.06
+CHROME_BOTTOM_FRACTION = 0.08
 
 
 @dataclass(frozen=True)
@@ -92,9 +96,20 @@ def grab(adb: Adb, long_edge: int = 1092) -> Frame:
 
 
 def capture_stats(frame: Frame) -> tuple[int, float]:
-    """(unique colours, modal-colour coverage) over a 64x64 sample of the frame."""
+    """(unique colours, modal-colour coverage) over the frame's CONTENT region.
+
+    System chrome is excluded. A capture-protected screen still renders its
+    status bar and navigation bar normally, and when those are filled/tinted
+    rather than sparse icons they contribute enough non-modal pixels to push a
+    genuinely blank screen below any useful threshold. Judging the app's own
+    area is both more sensitive to real protection and less prone to flagging
+    ordinary screens.
+    """
     img = Image.open(io.BytesIO(frame.png)).convert("RGB")
-    raw = img.resize((64, 64), Image.NEAREST).tobytes()  # RGB triples
+    top = int(img.height * CHROME_TOP_FRACTION)
+    bottom = int(img.height * (1 - CHROME_BOTTOM_FRACTION))
+    content = img.crop((0, top, img.width, max(bottom, top + 1)))
+    raw = content.resize((64, 64), Image.NEAREST).tobytes()  # RGB triples
     pixels = [raw[i : i + 3] for i in range(0, len(raw), 3)]
     counts = collections.Counter(pixels)
     modal_coverage = counts.most_common(1)[0][1] / len(pixels)

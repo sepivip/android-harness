@@ -1,7 +1,7 @@
 import io
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from android_harness.adb import Adb
 from android_harness.capture import downscale
@@ -87,17 +87,111 @@ def test_crop_returns_the_requested_subrect():
     assert Image.open(io.BytesIO(out)).size == (50, 25)
 
 
+def _checkerboard_png(w, h, cell=1) -> bytes:
+    """Fine detail that downscaling destroys — the whole point of rung 5."""
+    img = Image.new("RGB", (w, h))
+    for x in range(w):
+        for y in range(h):
+            on = ((x // cell) + (y // cell)) % 2 == 0
+            img.putpixel((x, y), (255, 255, 255) if on else (0, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def test_crop_recovers_device_resolution_detail():
     """Rung 5 must crop the ORIGINAL capture, not the downscaled frame.
 
-    Cropping the frame would return the same blurry pixels the model already
-    could not read — the rung would cost tokens and add nothing.
+    Asserts pixel CONTENT, not size: the output size is fixed by the box scaling
+    regardless of which image is cropped, so a size assertion passes even when
+    the wrong image is used. A 1px checkerboard survives at device resolution
+    (2 colours) and is smeared into many by downscaling.
     """
-    frame = downscale(_png(1080, 2400), long_edge=1200)  # scale 2.0
+    frame = downscale(_checkerboard_png(400, 400), long_edge=200)  # scale 2.0
     assert frame.source_png, "original capture was discarded"
-    out = crop(frame, (0, 0, 100, 100))  # frame-space box
-    # 100x100 in frame space is 200x200 of real device pixels.
-    assert Image.open(io.BytesIO(out)).size == (200, 200)
+
+    out = crop(frame, (0, 0, 50, 50))  # frame-space box -> 100x100 device px
+    img = Image.open(io.BytesIO(out)).convert("RGB")
+    assert img.size == (100, 100)
+    colours = {img.getpixel((x, y)) for x in range(img.width) for y in range(img.height)}
+    assert colours == {(0, 0, 0), (255, 255, 255)}, (
+        f"expected crisp device pixels, got {len(colours)} colours — "
+        "this cropped the downscaled frame, not the original capture"
+    )
+
+
+def _screen_png(w=200, h=400) -> bytes:
+    """A non-uniform frame: a solid fill would be judged capture-protected,
+    which correctly suppresses OCR and would mask what these tests assert."""
+    img = Image.new("RGB", (w, h), (250, 250, 250))
+    draw = ImageDraw.Draw(img)
+    for i in range(6):
+        y = 30 + i * 55
+        draw.rectangle([12, y, w - 12, y + 40], fill=(40, 90, 190))
+        draw.text((22, y + 12), f"row {i}", fill=(255, 255, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class FakeAdb:
+    """Enough of Adb to drive observe() without a device."""
+
+    def __init__(self, png: bytes, xml: str):
+        self.png, self.xml = png, xml
+
+    def shell(self, *args, **kw):
+        return "mWakefulness=Awake\nmInputShown=false"
+
+    def exec_out(self, *args, **kw):
+        if args and args[0] == "screencap":
+            return self.png
+        return self.xml.encode("utf-8")
+
+
+POPULATED_XML = (
+    "<?xml version='1.0' encoding='UTF-8'?><hierarchy rotation='0'>"
+    + "".join(
+        f"<node class='android.widget.TextView' text='row {i}' content-desc='' "
+        f"resource-id='' bounds='[0,{i * 40}][200,{i * 40 + 30}]' "
+        "clickable='true' scrollable='false'/>"
+        for i in range(8)
+    )
+    + "</hierarchy>"
+)
+
+
+def test_rung4_runs_ocr_even_when_the_tree_is_populated(monkeypatch):
+    """observe(rung=4) used to behave exactly like rung 3 while the receipt
+    reported 4 — the receipt lied, which undermines the whole ladder.
+
+    Uses a POPULATED tree so the empty-tree fallback cannot be what triggers OCR.
+    """
+    calls = []
+    monkeypatch.setattr(
+        "android_harness.perceive.ocr_mod.recognize",
+        lambda png: calls.append(len(png)) or [],
+    )
+    adb = FakeAdb(_screen_png(), POPULATED_XML)
+
+    obs2 = observe(adb, rung=2, long_edge=200)
+    assert len(obs2.elements) > 3, "fixture tree must not be empty"
+    assert calls == [], "rung 2 must not pay for OCR"
+
+    observe(adb, rung=4, long_edge=200)
+    assert calls, "rung 4 did not run OCR despite reporting rung 4"
+
+
+def test_rung3_runs_ocr_when_the_tree_is_empty(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "android_harness.perceive.ocr_mod.recognize",
+        lambda png: calls.append(len(png)) or [],
+    )
+    empty_tree = "<?xml version='1.0' encoding='UTF-8'?><hierarchy></hierarchy>"
+    obs = observe(FakeAdb(_screen_png(), empty_tree), rung=3, long_edge=200)
+    assert calls, "an empty tree must fall back to OCR"
+    assert obs.receipt.degraded_from == "rung3-tree-empty"
 
 
 @pytest.mark.device

@@ -84,6 +84,54 @@ def test_notify_passes_untrusted_text_out_of_band(monkeypatch):
     assert not any(payload in str(a) for a in captured["argv"])
 
 
+def test_ask_console_uses_the_separate_windows_console_devices(monkeypatch):
+    """Windows needs CONOUT$/CONIN$.
+
+    Opening "CON" read-write raises io.UnsupportedOperation, which subclasses
+    BOTH OSError and ValueError -- so the broad except silently turned the whole
+    console prompt into a no-op and confirm mode degenerated to always-deny.
+    """
+    opened: list[str] = []
+
+    class FakeFile:
+        def __init__(self, answer=""):
+            self.answer = answer
+
+        def write(self, _s):
+            return None
+
+        def flush(self):
+            return None
+
+        def readline(self):
+            return self.answer
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_open(name, mode="r", **kw):
+        opened.append(name)
+        if name in ("CONOUT$", "CONIN$"):
+            return FakeFile("y\n")
+        raise OSError(f"no such device: {name}")
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    assert toast._ask_console("t", "b") is True
+    assert "CONOUT$" in opened and "CONIN$" in opened
+    assert "CON" not in opened, "plain CON is not seekable and fails silently"
+
+
+def test_ask_console_returns_none_when_no_console_exists(monkeypatch):
+    def fake_open(name, mode="r", **kw):
+        raise OSError("headless")
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    assert toast._ask_console("t", "b") is None
+
+
 def test_approve_prefers_the_console_over_stdin(monkeypatch):
     """The CLI consumes stdin for the agent script, so stdin is never a tty
     there; without a console prompt the gate degenerates to always-deny."""

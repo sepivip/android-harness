@@ -105,7 +105,9 @@ def facts(adb: Adb) -> DeviceFacts:
     silently report the Android release. Echoing the key with each value makes
     the mapping explicit.
     """
-    script = "; ".join(f"echo {p}=$(getprop {p})" for p in _FACT_PROPS)
+    # Quote the substitution: an unquoted $(...) is word-split and glob-expanded
+    # by the device shell, so a value with repeated spaces collapses.
+    script = "; ".join(f'echo {p}="$(getprop {p})"' for p in _FACT_PROPS)
     values: dict[str, str] = {}
     for line in adb.shell(script).splitlines():
         key, _, value = line.partition("=")
