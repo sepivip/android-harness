@@ -35,26 +35,60 @@ def test_help_lists_the_three_modes(capsys):
     assert "<<'PY'" in USAGE
 
 
+def _frontmatter(doc: str) -> dict:
+    """Parse the frontmatter the way a YAML parser would.
+
+    Deliberately strict about the failure that actually bit us: a plain scalar
+    containing ": " silently loses its value.
+    """
+    lines = doc.splitlines()
+    assert lines[0] == "---", "must open with YAML frontmatter"
+    closing = lines.index("---", 1)
+    block = lines[1:closing]
+
+    out: dict[str, str] = {}
+    key = None
+    folded: list[str] = []
+    for line in block:
+        if line.startswith("  ") and key:
+            folded.append(line.strip())
+            continue
+        if key:
+            out[key] = " ".join(folded).strip()
+            folded = []
+        raw_key, _, raw_value = line.partition(":")
+        key = raw_key.strip()
+        value = raw_value.strip()
+        if value in (">-", ">", "|", "|-"):
+            folded = []
+        else:
+            assert ": " not in value or value.startswith(('"', "'")), (
+                f"{key!r} is a plain scalar containing ': ' — YAML will read it "
+                f"as a nested mapping and drop the value: {value!r}"
+            )
+            out[key] = value.strip("\"'")
+            key = None
+    if key:
+        out[key] = " ".join(folded).strip()
+    return out
+
+
 def test_skill_document_is_a_valid_installable_skill_file():
     """`--skill > SKILL.md` must produce something Claude Code can index.
 
-    Without YAML frontmatter the skill has no description, and the description
-    is the ONLY thing Claude sees when deciding whether to reach for it.
+    Without a parseable description the skill still loads, but Claude sees no
+    description and can never reach for it on its own — a silent failure.
     """
-    from android_harness.cli import SKILL_NAME, skill_document
+    from android_harness.cli import SKILL_DESCRIPTION, SKILL_NAME, skill_document
 
-    doc = skill_document(command="/path/to/android-harness")
-    lines = doc.splitlines()
-
-    assert lines[0] == "---", "must open with YAML frontmatter"
-    closing = lines.index("---", 1)
-    frontmatter = dict(
-        line.split(":", 1) for line in lines[1:closing] if ":" in line
+    front = _frontmatter(skill_document(command="/path/to/android-harness"))
+    assert {"name", "description", "when_to_use", "allowed-tools"} <= set(front)
+    assert front["name"] == SKILL_NAME
+    assert front["description"] == SKILL_DESCRIPTION, (
+        "description did not survive YAML round-trip"
     )
-    keys = {k.strip() for k in frontmatter}
-    assert {"name", "description", "when_to_use", "allowed-tools"} <= keys
-    assert frontmatter["name"].strip() == SKILL_NAME
-    assert "/path/to/android-harness" in doc
+    assert front["description"] != SKILL_NAME, "description collapsed to the name"
+    assert "/path/to/android-harness" in front["allowed-tools"]
 
 
 def test_skill_name_and_description_respect_the_documented_limits():
@@ -68,6 +102,10 @@ def test_skill_name_and_description_respect_the_documented_limits():
     assert SKILL_NAME == SKILL_NAME.lower()
     assert all(c.isalnum() or c == "-" for c in SKILL_NAME)
     assert 0 < len(SKILL_DESCRIPTION) <= 1024
+    # Belt and braces: these load as folded block scalars, but must also be
+    # safe as PLAIN scalars. ": " in a plain scalar silently destroys the value.
+    for text in (SKILL_DESCRIPTION, SKILL_WHEN_TO_USE):
+        assert ": " not in text, f"': ' would break a plain YAML scalar: {text!r}"
     # name + description + when_to_use is truncated from the END at ~1536 chars.
     listing = f"{SKILL_NAME}{SKILL_DESCRIPTION}{SKILL_WHEN_TO_USE}"
     assert len(listing) <= 1536, f"listing would be truncated ({len(listing)})"

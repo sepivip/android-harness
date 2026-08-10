@@ -21,19 +21,26 @@ SKILL_NAME = "android-harness"
 # The listing (name + description + when_to_use) is ALL Claude sees before
 # deciding to invoke a skill, and it is truncated from the end at ~1536 chars.
 # So the action goes first and the user's own phrasings go next.
+# These are emitted as YAML folded block scalars (verified to load correctly),
+# and additionally kept free of ": " so they would survive as plain scalars too.
+# That second belt matters: a plain scalar containing ": " is read as a nested
+# mapping and the value is silently lost, leaving a skill that loads but reports
+# its own name as its description and can therefore never be discovered. We hit
+# exactly that on the first install. Enforced by a test.
 SKILL_DESCRIPTION = (
-    "Drive the user's real Android phone from this PC over ADB: open apps, read "
-    "the screen, tap, type, swipe and navigate multi-step flows. Use whenever the "
-    "user wants something done ON their phone - \"open X on my phone\", \"what's on "
-    "my phone screen\", \"check my phone\", \"tap that\", \"navigate to X in Maps\", "
-    "read a notification or SMS, or any task that only exists in a mobile app. "
-    "Requires a USB-connected Android device with USB debugging authorised."
+    "Drive the user's real Android phone from this PC over ADB — open apps, read "
+    "the screen, tap, type, swipe, and navigate multi-step flows. Use whenever the "
+    "user wants something done ON their phone, such as \"open X on my phone\", "
+    "\"what's on my phone screen\", \"check my phone\", \"tap that\", \"navigate to "
+    "X in Maps\", reading a notification or SMS, or any task that only exists in a "
+    "mobile app. Requires a USB-connected Android device with USB debugging "
+    "authorised."
 )
 
 SKILL_WHEN_TO_USE = (
-    "Trigger on: my phone, on the phone, on my Android, open an app on my phone, "
-    "what does my phone say, tap/type/swipe on the phone, phone screenshot, "
-    "navigate in Maps, read my notifications, check a mobile-only app."
+    "Trigger on phrasings like — my phone, on the phone, on my Android, open an "
+    "app on my phone, what does my phone say, tap/type/swipe on the phone, phone "
+    "screenshot, navigate in Maps, read my notifications, check a mobile-only app."
 )
 
 SKILL_BODY = """\
@@ -109,6 +116,28 @@ def _invocation() -> str:
     return f"{pathlib.Path(sys.executable).as_posix()} -m android_harness"
 
 
+def _yaml_folded(key: str, value: str, width: int = 78) -> str:
+    """Emit `key` as a YAML folded block scalar.
+
+    A plain (unquoted) YAML scalar MUST NOT contain ": " -- the parser reads it
+    as a nested mapping and the value is lost. Our description legitimately
+    contains colons ("over ADB: open apps") and both quote characters, so a
+    block scalar is the only form that needs no escaping at all. Getting this
+    wrong is silent: the skill still loads, but with no usable description, so
+    Claude can never discover it on its own.
+    """
+    lines: list[str] = []
+    current = "  "
+    for word in value.split():
+        if len(current) + len(word) + 1 > width and current.strip():
+            lines.append(current.rstrip())
+            current = "  "
+        current += word + " "
+    if current.strip():
+        lines.append(current.rstrip())
+    return f"{key}: >-\n" + "\n".join(lines)
+
+
 def skill_document(command: str | None = None) -> str:
     """A complete, installable SKILL.md: YAML frontmatter plus the body.
 
@@ -121,9 +150,9 @@ def skill_document(command: str | None = None) -> str:
         [
             "---",
             f"name: {SKILL_NAME}",
-            f"description: {SKILL_DESCRIPTION}",
-            f"when_to_use: {SKILL_WHEN_TO_USE}",
-            f"allowed-tools: Bash({command} *)",
+            _yaml_folded("description", SKILL_DESCRIPTION),
+            _yaml_folded("when_to_use", SKILL_WHEN_TO_USE),
+            f'allowed-tools: "Bash({command} *)"',
             "---",
             "",
         ]
