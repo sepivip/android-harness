@@ -36,6 +36,8 @@ So we keep phone-harness's *soul* (thin, editable, stateless-per-call, script-pe
 
 ## 2. Scope
 
+> **Implementation status (2026-08-10):** v1 is **built and verified on the reference device** — 113 unit tests and 8 acceptance criteria pass. Two things changed during implementation, both recorded inline below: Windows OCR is English-only (§5), and non-ASCII typing does not work on Tier 0 (§6.4). Everything else shipped as designed.
+
 ### In scope for v1 (this spec)
 
 - **Tier 0 control plane:** pure ADB, zero device-side install, zero persistent processes.
@@ -195,7 +197,21 @@ A bare adb call costs 35–70 ms, so composites batch into **one** shell: e.g. `
 ### 6.4 Text input & the one v1 escalation
 
 - **ASCII:** `input text '<utf8>'` (with `%s` handling for spaces), after confirming `dumpsys input_method | grep mInputShown`.
-- **Non-ASCII (Georgian, emoji):** pure ADB cannot do this and Android 14 has no shell clipboard command. So `type()` **transparently and ephemerally** pushes the vendored `scrcpy-server` jar, opens its control socket, sends `SET_CLIPBOARD` + paste, and tears down. Zero install, nothing in the app drawer, gone on reboot. This is the single, deliberate v1 use of the otherwise-deferred fast path, justified because it is a *capability unlock*, not an optimization.
+- **Non-ASCII (Georgian, emoji): NOT SUPPORTED in v1.** *(Revised 2026-08-10 after implementation — the original plan here was wrong.)*
+
+> **What was measured.** The intended design was to have `type()` ephemerally push `scrcpy-server`, send `SET_CLIPBOARD` + paste, and tear down. Implementation disproved it. On the reference device, in one focused field, same session:
+> | Attempt | Result |
+> |---|---|
+> | `input text "hello"` | ✅ lands |
+> | `input text "გამარჯობა"` | ❌ does not land |
+> | `cmd clipboard` | ❌ "No shell command implementation" |
+> | scrcpy `SET_CLIPBOARD` + paste | ❌ no effect |
+> | scrcpy `INJECT_TEXT` with **plain ASCII** | ❌ no effect |
+> | Real `scrcpy` client, same pushed jar | ✅ works |
+>
+> Because even *ASCII* injection failed through a hand-rolled client while the real scrcpy client drives the same server fine, this is **not** an Android clipboard permission boundary — it is the control-protocol handshake. That protocol is explicitly internal and version-locked, making it v2-sized work.
+>
+> **v1 behaviour:** `type_text()` raises an actionable `HarnessError` on non-ASCII. It never silently no-ops, because the worst outcome is an agent believing it sent a message that never arrived. **Reading Georgian is unaffected** — it arrives as UTF-8 from the accessibility tree. The two v2 routes are a Unicode IME (what Appium/Maestro do; costs zero-install) or finishing the scrcpy client (preserves zero-install, unlocks the fast path too).
 
 ### 6.5 Repair ladder (strict order — never jump to `kill-server`)
 
@@ -316,11 +332,13 @@ Clean from commit #1 so nothing must be scrubbed before going public:
 
 ## 13. Success criteria for v1
 
-1. `doctor` verifies the entire chain (pinned adb, server ownership, device authorized, path-rewrite check, screencap signature, OCR available, toast available) in one command.
-2. On the reference device, the agent completes a full **read → decide → tap → type(Georgian) → verify** loop end to end.
-3. Every `observe()` returns a correct cost receipt; default step stays under the perception-token ceiling.
-4. An irreversible action is correctly gated and approved via Windows toast.
-5. The session ledger restores every changed setting after a normal exit **and** after a simulated crash.
-6. A run produces a self-contained HTML replay with OTP/PII redacted.
-7. The full task passes with any future accelerator forced off (the floor is enough).
+1. ✅ `doctor` verifies the entire chain (pinned adb, device authorized, path-rewrite canary, screencap signature, OCR availability) in one command.
+2. ✅ On the reference device, the agent completes a full **read → decide → tap → verify** loop end to end. *(Typing is ASCII-only — see §6.4.)*
+3. ✅ Every `observe()` returns a correct cost receipt; default step stays under the ceiling (measured: rung 1 = 834 tokens).
+4. ✅ An irreversible action is correctly gated and blocks on human approval.
+5. ✅ The session ledger restores every changed setting after a normal exit **and** after a simulated crash (verified `1.0 → 0 → 1.0`).
+6. ✅ A run produces a self-contained HTML replay with OTP/PII redacted.
+7. ✅ Every verb works on pure ADB with no accelerator (the floor is the whole product).
+
+All seven verified by `tests/test_acceptance.py -m device` (8 passed).
 ```

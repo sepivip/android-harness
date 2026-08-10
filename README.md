@@ -1,54 +1,150 @@
 # android-harness
 
-Let your agent drive your Android phone — from Windows, over ADB, with nothing
-installed on the phone.
+Let your agent drive your Android phone — from Windows, over ADB, with **nothing
+installed on the phone**.
 
-> **Status: design phase.** The full v1 design lives in
-> [`docs/superpowers/specs/2026-08-10-android-harness-design.md`](docs/superpowers/specs/2026-08-10-android-harness-design.md).
-> Implementation has not started yet.
+> **Status: v1 working.** Tier 0 (pure ADB). 113 unit tests and 8 acceptance
+> criteria pass against a real device.
+> [Spec](docs/superpowers/specs/2026-08-10-android-harness-design.md) ·
+> [Plan](docs/superpowers/plans/2026-08-10-android-harness-v1.md)
 
 ## What it is
 
 A thin, editable harness that lets an LLM coding agent (Claude Code, or any MCP
-client) control a **real personal Android phone from a Windows PC** to do
-everyday tasks — open apps, read screens, tap, type (including Georgian),
-navigate flows end to end.
+client) control a **real personal Android phone from a Windows PC** — open apps,
+read screens, tap, navigate flows end to end.
 
 It is a **personal-agent** tool: it runs against your daily-driver phone with
-your real accounts, so a real safety layer is a first-class part of the design.
+your real accounts, so the safety layer is a first-class part of the design.
+
+## Quick start
+
+1. Copy the device profile template and fill in your values:
+
+   ```bash
+   cp config/device-profile.example.toml config/device-profile.toml
+   ```
+
+   Set `[adb].exe` to an absolute path to a pinned `adb.exe` (≥ 36.0.0) and
+   `[device].serial` to the output of `adb devices`.
+
+2. On the phone: enable **Developer Options → USB debugging**, plug it in, and
+   tap **Allow** (tick *Always allow from this computer*).
+
+3. Verify the whole chain:
+
+   ```bash
+   uv run android-harness --doctor
+   ```
+
+   ```
+   [PASS] adb pinned: adb.exe — Android Debug Bridge version 1.0.41
+   [PASS] device authorized: state=device
+   [PASS] device paths not rewritten: /sdcard/android-harness-probe
+   [PASS] screencap PNG clean: 155297 bytes
+   [PASS] Windows OCR: en-US
+   ```
+
+4. Drive it. One agent turn = one script = one screenshot:
+
+   ```bash
+   uv run android-harness <<'PY'
+   launch("com.android.settings")
+   wait_stable()
+   obs = observe(rung=2)
+   print(obs.receipt)          # rung=2 ms=2755 est_tokens=1205
+   print(obs.compact)
+   tap_text("Network & internet")
+   PY
+   ```
+
+Every run writes a self-contained HTML replay to `runs/<timestamp>/replay.html`
+and restores every device setting it changed.
+
+## The perception ladder
+
+Cheap by default, deep on demand, and **always priced** — every observation
+returns a receipt saying what it cost.
+
+| Rung | What | Measured | Est. tokens |
+|---|---|---|---|
+| 0 | State probe (one batched `dumpsys`) | ~180 ms | ~120 |
+| 1 | Pixels, downscaled — **the default** | ~350 ms | ~700 |
+| 2 | Set-of-mark: numbered tappable elements | +30 ms | +400 |
+| 3 | Full accessibility tree (never sent raw) | ~2.2 s | distilled 12.6× |
+| 4 | OCR (`Windows.Media.Ocr`, offline, in-box) | ~150 ms | +300 |
+| 5 | Crop & zoom a sub-rect | ~10 ms | +200 |
+
+The core primitive is `tap_text`, and it is not "tap the OCR box centre":
+on real screens **the node holding a label and the node accepting the tap are
+different nodes**, so it resolves a text match up to its nearest clickable
+ancestor.
+
+## Safety
+
+Two halves, both deliberate.
+
+**Protecting you from the agent** — irreversible actions (pay, send, delete,
+transfer…) are classified against a danger lexicon plus package globs and
+**block on human approval**; every device setting is read before it is written
+and restored on exit, even after a crash; OTP/PII are redacted before reaching
+a log, a replay, or the model.
+
+**Respecting the phone's security model** — capture-protected screens
+(`FLAG_SECURE`: banking, DRM) are **detected and reported**, never bypassed, and
+the model is never shown the black frame to hallucinate over. No Play Integrity
+spoofing, no hiding `adb_enabled`, no evading an app's debugging checks. If an
+app declines to be automated, that is respected.
+
+## Known limitations (v1)
+
+- **Typing is ASCII-only.** `adb shell input text` goes through
+  `KeyCharacterMap`, which has no Georgian or emoji, and Android 14 exposes no
+  shell clipboard command. `type_text()` raises a clear error rather than
+  silently no-opping. *Reading* non-ASCII is unaffected — it arrives as UTF-8
+  from the accessibility tree. See spec §6.4 for the two v2 routes.
+- **Windows OCR is English-only** on a stock host (`en-US`). Rarely matters:
+  text normally comes from the tree, not from pixels.
+- One device, one session. No multi-device orchestration by design.
 
 ## How it differs from the thing that inspired it
 
-The idea is inspired by [ShawnPana/phone-harness](https://github.com/ShawnPana/phone-harness)
+Inspired by [ShawnPana/phone-harness](https://github.com/ShawnPana/phone-harness)
 (iPhone + macOS iPhone Mirroring). That project is a clever workaround for a
 *locked* platform: no automation API, so it fakes touches as HID events and
 reconstructs a pseudo-DOM from OCR.
 
-**Android isn't locked.** ADB is an official control plane, so android-harness
-is built on it directly:
+**Android isn't locked.** ADB is an official control plane, so this is built on
+it directly:
 
-| | phone-harness (iOS) | android-harness (this) |
+| | phone-harness (iOS) | android-harness |
 |---|---|---|
 | Transport | macOS iPhone Mirroring window | pinned `adb.exe` |
-| "Sees" via | screenshot + Vision OCR | real semantic tree + pixels + Windows OCR |
-| "Acts" via | synthesized HID `CGEvent`s | `adb shell input` / `am start` / deep links |
-| On-device footprint | none (uses Apple's mirror) | none (Tier 0: pure ADB) |
+| Sees via | screenshot + Vision OCR | real accessibility tree, then pixels, then OCR |
+| Acts via | synthesized HID `CGEvent`s | `input` / `am start` / deep links |
+| On-device footprint | none (uses Apple's mirror) | none (pure ADB) |
 
 This is an **independent, from-scratch implementation.** No code is taken from
-phone-harness — only the spirit: thin, editable, stateless-per-call,
+phone-harness — only the spirit: thin, editable, stateless-per-call, a
 one-command `doctor`, and hard-won gotchas written down.
 
-## Design principles
+## Development
 
-1. **The floor never breaks** — every capability works over pure ADB with
-   nothing installed on the phone; accelerators are optional and degrade back.
-2. **Cheap by default, deep on demand** — perception escalates rung by rung and
-   reports what each observation cost.
-3. **Reversible** — the phone is left exactly as it was found.
-4. **Respects the phone's security model** — it detects security boundaries
-   (e.g. FLAG_SECURE) and reports them; it never tries to defeat them, spoof
-   integrity checks, or hide from apps.
-5. **Editable** — the agent can read the whole core and add a verb in a few lines.
+```bash
+uv sync --group dev
+uv run pytest                      # unit tests, no device needed
+uv run pytest -m device            # requires an attached phone
+uv run --extra mcp pytest          # includes the MCP server tests
+```
+
+Windows-specific rules the code enforces, each learned the hard way:
+
+- adb is **never** routed through a POSIX shell — Git Bash/MSYS rewrites
+  `/sdcard/x` into `C:/Program Files/Git/sdcard/x`. `doctor` has a canary for it.
+- Binary output **never** passes through PowerShell (BOM + CRLF corruption) and
+  always uses `exec-out`, never `shell` (a pty inserts `0x0d` before every `0x0a`).
+- `subprocess.run(capture_output=True)` still **inherits stdin**; adb must get
+  `stdin=DEVNULL` or it eats the agent's script.
 
 ## License
 
