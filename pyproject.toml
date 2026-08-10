@@ -1,0 +1,42 @@
+[project]
+name = "android-harness"
+version = "0.1.0"
+description = "Let your agent drive your Android phone from Windows over ADB"
+readme = "README.md"
+requires-python = ">=3.13"
+license = { text = "MIT" }
+dependencies = [
+    "pillow==12.3.0",
+    "winrt-Windows.Media.Ocr==3.2.1",
+    "winrt-Windows.Graphics.Imaging==3.2.1",
+    "winrt-Windows.Storage.Streams==3.2.1",
+    "winrt-Windows.Globalization==3.2.1",
+    # Required transitively: OcrEngine statics return IVectorView, and
+    # async calls return IAsyncOperation, both of which live in Foundation.
+    "winrt-Windows.Foundation==3.2.1",
+    "winrt-Windows.Foundation.Collections==3.2.1",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp==2.0.0"]
+
+[project.scripts]
+android-harness = "android_harness.cli:main"
+android-harness-mcp = "android_harness.mcp_server:main"
+
+[dependency-groups]
+dev = ["pytest==9.1.1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/android_harness"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "device: requires a real Android device attached (deselected by default)",
+]
+addopts = "-m 'not device'"
