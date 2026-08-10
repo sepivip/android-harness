@@ -81,8 +81,22 @@ def set_of_mark(frame: Frame, elements: list) -> bytes:
 
 
 def crop(frame: Frame, box: tuple[int, int, int, int]) -> bytes:
-    """Rung 5: re-read a sub-rect of the frame at native resolution."""
-    img = Image.open(io.BytesIO(frame.png)).convert("RGB")
+    """Rung 5: re-read a sub-rect at DEVICE resolution.
+
+    `box` is in the frame's image space (what the model saw). Cropping the
+    downscaled frame would hand back the same pixels the model already could not
+    read, so we crop the original capture and genuinely recover detail.
+    """
+    source = frame.source_png or frame.png
+    img = Image.open(io.BytesIO(source)).convert("RGB")
+    if frame.source_png:
+        x1, y1, x2, y2 = box
+        box = (
+            round(x1 * frame.scale),
+            round(y1 * frame.scale),
+            round(x2 * frame.scale),
+            round(y2 * frame.scale),
+        )
     buf = io.BytesIO()
     img.crop(box).save(buf, format="PNG", optimize=True)
     return buf.getvalue()
@@ -117,12 +131,17 @@ def observe(adb: Adb, *, rung: int = 1, long_edge: int = 1092) -> Observation:
         obs.compact = tree_mod.render_compact(obs.elements)
         tokens += len(obs.compact) // CHARS_PER_TOKEN
 
-        if rung == 2 and not obs.capture_protected:
+        if rung >= 2 and not obs.capture_protected:
             obs.marked_png = set_of_mark(frame, obs.elements)
 
-        if len(obs.elements) <= TREE_EMPTY_THRESHOLD and not obs.capture_protected:
-            # No usable tree: canvas, game, Unity, or an unlabeled WebView.
-            degraded_from = degraded_from or "rung3-tree-empty"
+        # OCR runs when explicitly asked for (rung >= 4) OR when the tree came
+        # back empty -- canvas, game, Unity, unlabeled WebView. Previously only
+        # the second condition existed, so observe(rung=4) silently behaved like
+        # rung 3 while the receipt reported 4: the receipt lied.
+        tree_is_empty = len(obs.elements) <= TREE_EMPTY_THRESHOLD
+        if not obs.capture_protected and (rung >= 4 or tree_is_empty):
+            if tree_is_empty:
+                degraded_from = degraded_from or "rung3-tree-empty"
             obs.ocr_words = ocr_mod.recognize(frame.png)
             tokens += sum(len(w.text) for w in obs.ocr_words) // CHARS_PER_TOKEN
 

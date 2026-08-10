@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import collections
 import io
-import math
 from dataclasses import dataclass
 
 from PIL import Image
@@ -18,8 +17,15 @@ from .adb import Adb
 from .errors import AdbError
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-UNIQUE_COLOR_FLOOR = 16
-ENTROPY_FLOOR_BITS = 1.0
+
+# A capture-protected screen is a SOLID fill (almost always black), not merely a
+# sparse one. An earlier version used "entropy < 1.0 bit" alone, which flagged an
+# ordinary light-theme login page (28 unique colours, 0.35 bits) as protected and
+# came within 3% of flagging the Settings list. False positives are expensive:
+# they withhold the screenshot from the model and from the replay, and force a
+# 2.2s tree dump. So both conditions must hold, and both are deliberately tight.
+UNIQUE_COLOR_FLOOR = 4
+MODAL_COVERAGE_FLOOR = 0.99
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,9 @@ class Frame:
     device_width: int
     device_height: int
     scale: float
+    #: The original device-resolution PNG, kept so rung 5 (crop & zoom) can
+    #: actually recover detail instead of re-cropping the downscaled image.
+    source_png: bytes = b""
 
     def to_device(self, x: float, y: float) -> tuple[int, int]:
         """Map a coordinate in THIS frame's pixel space to device pixels.
@@ -72,6 +81,7 @@ def downscale(png: bytes, long_edge: int = 1092) -> Frame:
         device_width=device_width,
         device_height=device_height,
         scale=scale,
+        source_png=png,
     )
 
 
@@ -81,17 +91,25 @@ def grab(adb: Adb, long_edge: int = 1092) -> Frame:
     return downscale(data, long_edge=long_edge)
 
 
-def is_capture_protected(frame: Frame) -> bool:
-    """FLAG_SECURE screens return a structurally valid, uniformly black PNG.
-
-    We detect and report this so the model is never shown a black rectangle it
-    would happily hallucinate a UI over. We never attempt to bypass it.
-    """
+def capture_stats(frame: Frame) -> tuple[int, float]:
+    """(unique colours, modal-colour coverage) over a 64x64 sample of the frame."""
     img = Image.open(io.BytesIO(frame.png)).convert("RGB")
-    raw = img.resize((64, 64), Image.NEAREST).tobytes()  # RGB triples, no copy
-    if len({raw[i : i + 3] for i in range(0, len(raw), 3)}) < UNIQUE_COLOR_FLOOR:
-        return True
-    counts = collections.Counter(raw[0::3])  # red channel is enough
-    total = sum(counts.values())
-    entropy = -sum((n / total) * math.log2(n / total) for n in counts.values())
-    return entropy < ENTROPY_FLOOR_BITS
+    raw = img.resize((64, 64), Image.NEAREST).tobytes()  # RGB triples
+    pixels = [raw[i : i + 3] for i in range(0, len(raw), 3)]
+    counts = collections.Counter(pixels)
+    modal_coverage = counts.most_common(1)[0][1] / len(pixels)
+    return len(counts), modal_coverage
+
+
+def is_capture_protected(frame: Frame) -> bool:
+    """FLAG_SECURE screens return a structurally valid, solid-filled PNG.
+
+    We detect and report this so the model is never shown a blank rectangle it
+    would happily hallucinate a UI over. We never attempt to bypass it.
+
+    Both conditions must hold — a screen that is merely sparse (a light-theme
+    login page is ~28 colours and mostly white) is NOT protected, and treating
+    it as such withholds exactly the screenshot the model needs.
+    """
+    unique, modal_coverage = capture_stats(frame)
+    return unique <= UNIQUE_COLOR_FLOOR and modal_coverage >= MODAL_COVERAGE_FLOOR

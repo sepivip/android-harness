@@ -18,7 +18,7 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .errors import GateDeniedError
+from .errors import GateDeniedError, HarnessError
 
 DEFAULT_POLICY = pathlib.Path("config/policy.toml")
 REDACTED = "[redacted]"
@@ -36,7 +36,11 @@ DEFAULT_LEXICON = [
     "factory reset",
 ]
 DEFAULT_CONFIRM_PACKAGES = ["*bank*", "com.*.wallet", "*.messaging"]
-DEFAULT_REDACTION = [r"\b\d{4,8}\b"]
+# Patterns must capture the SECRET, not its label. A bare "password" pattern
+# turns "password: hunter2" into "[redacted]: hunter2" -- masking the harmless
+# word and publishing the secret. Group 2 is what gets replaced.
+LABELLED_SECRET = r"(?i)\b(password|passcode|pin|cvv|otp|code|seed phrase|iban)\b\s*[:=]?\s*(\S+)"
+DEFAULT_REDACTION = [LABELLED_SECRET, r"\b\d{4,}\b"]
 
 
 @dataclass
@@ -59,17 +63,37 @@ def default_policy() -> Policy:
     )
 
 
+VALID_MODES = frozenset({"off", "confirm", "dry-run"})
+
+
 def load_policy(path: pathlib.Path | None = None) -> Policy:
+    """Load policy.toml, falling back to safe defaults PER KEY.
+
+    A partial file must not silently disable the gate: a policy.toml containing
+    only `mode = "confirm"` previously produced an empty lexicon and empty
+    package lists, so every action classified as "allow" while the config
+    claimed to be confirming.
+    """
     path = pathlib.Path(path) if path else DEFAULT_POLICY
     if not path.exists():
         return default_policy()
     data = tomllib.loads(path.read_text(encoding="utf-8"))
+    gate_cfg = data.get("gate", {})
+    packages = data.get("packages", {})
+    redaction = data.get("redaction", {})
+
+    mode = gate_cfg.get("mode", "confirm")
+    if mode not in VALID_MODES:
+        raise HarnessError(
+            f"{path}: [gate].mode is {mode!r}; must be one of {sorted(VALID_MODES)}."
+        )
+
     return Policy(
-        mode=data.get("gate", {}).get("mode", "confirm"),
-        danger_lexicon=data.get("gate", {}).get("danger_lexicon", []),
-        confirm_packages=data.get("packages", {}).get("confirm", []),
-        deny_packages=data.get("packages", {}).get("deny", []),
-        redaction_patterns=data.get("redaction", {}).get("patterns", []),
+        mode=mode,
+        danger_lexicon=gate_cfg.get("danger_lexicon") or list(DEFAULT_LEXICON),
+        confirm_packages=packages.get("confirm") or list(DEFAULT_CONFIRM_PACKAGES),
+        deny_packages=packages.get("deny") or [],
+        redaction_patterns=redaction.get("patterns") or list(DEFAULT_REDACTION),
     )
 
 
@@ -90,11 +114,26 @@ def classify(policy: Policy, *, action: str, label: str, package: str) -> str:
 
 
 def redact(policy: Policy, text: str) -> str:
-    """Mask secrets before anything reaches a log, a replay, or the model."""
+    """Mask secrets before anything reaches a log, a replay, a prompt, or the model.
+
+    A pattern with capture groups replaces only its LAST group, so
+    `(password)\\s*[:=]\\s*(\\S+)` masks the value and keeps the label — which is
+    what makes the output readable and the secret gone. A pattern with no groups
+    is replaced whole.
+    """
+
+    def _sub(match: re.Match[str]) -> str:
+        if not match.groups():
+            return REDACTED
+        secret = match.group(match.lastindex or len(match.groups()))
+        if not secret:
+            return match.group(0)
+        return match.group(0).replace(secret, REDACTED)
+
     out = text
     for pattern in policy.redaction_patterns:
         try:
-            out = re.sub(pattern, REDACTED, out, flags=re.IGNORECASE)
+            out = re.sub(pattern, _sub, out, flags=re.IGNORECASE)
         except re.error:
             continue  # a bad user pattern must not disable the rest
     return out
@@ -116,7 +155,11 @@ def gate(
         )
     if verdict == "allow" or policy.mode == "off":
         return
-    prompt = f"{action}: {label!r} in {package}"
+    # Redact BEFORE the label reaches a prompt: the approval path renders it
+    # into a Windows toast (persisted in the Action Center) and a console line.
+    # type_text gates on its own payload, so an unredacted prompt would publish
+    # the very password or OTP the redaction rules exist to protect.
+    prompt = f"{action}: {redact(policy, label)!r} in {package}"
     if policy.mode == "dry-run":
         raise GateDeniedError(f"dry-run mode: would have performed {prompt}")
     if not approver(prompt):

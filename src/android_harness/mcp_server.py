@@ -43,8 +43,8 @@ TOOL_NAMES = (
 def build_server(*, prepare_device: bool = True) -> MCPServer:
     cfg = load_config()
     adb = Adb(cfg)
-    policy = load_policy()
-    ledger = Ledger()
+    policy = load_policy(cfg.policy_path)
+    ledger = Ledger(cfg.ledger_path)
     recorder = Recorder(
         pathlib.Path("runs") / time.strftime("%Y%m%d-%H%M%S"), policy
     )

@@ -106,8 +106,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    policy = load_policy()
-    ledger = Ledger()
+    # Anchored to the config directory, not the CWD, so a crash recovery run
+    # from anywhere still finds the previous session's ledger.
+    policy = load_policy(cfg.policy_path)
+    ledger = Ledger(cfg.ledger_path)
     recorder = Recorder(pathlib.Path("runs") / time.strftime("%Y%m%d-%H%M%S"), policy)
 
     adb.require_ready()

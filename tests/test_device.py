@@ -1,4 +1,11 @@
-from android_harness.device import Geometry, geometry, parse_state_probe, state_probe
+from android_harness.device import (
+    Geometry,
+    facts,
+    geometry,
+    parse_rotation,
+    parse_state_probe,
+    state_probe,
+)
 
 
 class FakeAdb:
@@ -57,6 +64,42 @@ def test_activity_regex_does_not_bleed_across_lines():
     )
     assert parsed["activity"] == ""
     assert parsed["focus"] == "com.other/.Act"
+
+
+def test_rotation_parsing_accepts_both_forms():
+    assert parse_rotation("mRotation=ROTATION_90") == 1
+    assert parse_rotation("mRotation=3") == 3
+    assert parse_rotation("no rotation here") == 0
+
+
+def test_as_displayed_swaps_axes_when_rotated():
+    portrait = Geometry(1080, 2400, 420, rotation=0)
+    assert portrait.as_displayed() == portrait
+    landscape = Geometry(1080, 2400, 420, rotation=1)
+    assert landscape.as_displayed().width == 2400
+    assert landscape.as_displayed().height == 1080
+    assert Geometry(1080, 2400, 420, rotation=2).as_displayed().width == 1080
+
+
+def test_facts_keeps_fields_aligned_when_a_property_is_empty():
+    """Positional parsing shifted every field up a slot when a leading getprop
+    returned empty, so `model` silently reported the Android release."""
+    reply = (
+        "ro.product.manufacturer=\n"
+        "ro.product.model=Pixel 9\n"
+        "ro.build.version.release=15\n"
+        "ro.build.version.sdk=35\n"
+        "ro.build.fingerprint=goog/x/y\n"
+        "ro.build.version.security_patch=2026-05-01\n"
+        "Physical size: 1080x2400\nPhysical density: 420\nmRotation=ROTATION_0"
+    )
+    adb = FakeAdb([reply, reply])
+    result = facts(adb)
+    assert result.manufacturer == ""
+    assert result.model == "Pixel 9", "fields shifted when a property was empty"
+    assert result.release == "15"
+    assert result.sdk == "35"
+    assert result.security_patch == "2026-05-01"
 
 
 def test_parse_state_probe_tolerates_missing_lines():

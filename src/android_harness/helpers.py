@@ -30,6 +30,9 @@ def build_namespace(cfg, adb, harness, recorder) -> dict:
             lambda: adb.exec_out("screencap", "-p"), timeout_s=timeout_s
         )
 
+    # Every wrapper records AFTER the action succeeds. Recording first would put
+    # gate denials and adb failures into the replay as actions that happened --
+    # in a forensic artifact that is worse than no record at all.
     def tap(x, y, frame=None):
         pos = harness.tap(x, y, frame)
         recorder.record("tap", f"{pos}")
@@ -41,20 +44,28 @@ def build_namespace(cfg, adb, harness, recorder) -> dict:
         return pos
 
     def type_text(text: str):
+        result = harness.type_text(text)
         recorder.record("type_text", text)
-        return harness.type_text(text)
+        return result
 
     def launch(package: str, uri: str | None = None):
+        result = harness.launch(package, uri)
         recorder.record("launch", uri or package)
-        return harness.launch(package, uri)
+        return result
 
     def swipe(*a, **k):
+        result = harness.swipe(*a, **k)
         recorder.record("swipe", f"{a}")
-        return harness.swipe(*a, **k)
+        return result
 
     def scroll(direction: str, amount: float = 0.6):
+        result = harness.scroll(direction, amount)
         recorder.record("scroll", direction)
-        return harness.scroll(direction, amount)
+        return result
+
+    def crop(frame, box):
+        """Rung 5: re-read a sub-rect of `frame` at device resolution."""
+        return perceive_mod.crop(frame, box)
 
     namespace = {
         # context
@@ -66,6 +77,7 @@ def build_namespace(cfg, adb, harness, recorder) -> dict:
         # perception
         "observe": observe,
         "wait_stable": wait_stable,
+        "crop": crop,
         # actions
         "tap": tap,
         "tap_text": tap_text,

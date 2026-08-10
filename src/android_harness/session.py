@@ -9,6 +9,7 @@ harness crashed is not acceptable.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 from dataclasses import asdict, dataclass
 
@@ -42,12 +43,12 @@ class Ledger:
             return []
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8") or "[]")
-        except json.JSONDecodeError as exc:
+            return [LedgerEntry(**item) for item in raw]
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
             raise HarnessError(
                 f"Session ledger at {self.path} is corrupt: {exc}. Inspect it and "
                 "restore the listed settings by hand, then delete the file."
             ) from exc
-        return [LedgerEntry(**item) for item in raw]
 
     def record(self, entry: LedgerEntry) -> None:
         items = self.entries()
@@ -62,10 +63,17 @@ class Ledger:
         self._write([])
 
     def _write(self, items: list[LedgerEntry]) -> None:
+        """Atomic: a crash mid-write must not leave a ledger we cannot read.
+
+        This module exists to survive crashes; a torn write would brick the very
+        mechanism that repairs them.
+        """
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(
             json.dumps([asdict(i) for i in items], indent=2), encoding="utf-8"
         )
+        os.replace(tmp, self.path)
 
 
 def prepare(adb: Adb, ledger: Ledger) -> None:
@@ -77,10 +85,19 @@ def prepare(adb: Adb, ledger: Ledger) -> None:
 
 
 def restore(adb: Adb, ledger: Ledger) -> list[str]:
-    """Put every journaled value back. Safe to call when the ledger is empty."""
+    """Put every journaled value back. Safe to call when the ledger is empty.
+
+    A setting that was UNSET before we touched it is restored by DELETING it,
+    not by skipping it. On a stock phone `settings get global
+    window_animation_scale` returns "null" until Developer Options is opened, so
+    skipping meant we set it to 0, cleared the ledger, and left animations
+    permanently disabled with no record left to repair from.
+    """
     restored: list[str] = []
     for entry in ledger.entries():
         if entry.previous in UNSET_VALUES:
+            adb.shell("settings", "delete", entry.namespace, entry.key)
+            restored.append(f"{entry.namespace}.{entry.key} -> (unset)")
             continue
         adb.shell("settings", "put", entry.namespace, entry.key, entry.previous)
         restored.append(f"{entry.namespace}.{entry.key} -> {entry.previous}")

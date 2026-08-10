@@ -25,6 +25,20 @@ class Geometry:
     width: int
     height: int
     density: int
+    #: Display rotation in quarter-turns (0=portrait, 1=90deg, 2=180, 3=270).
+    rotation: int = 0
+
+    def as_displayed(self) -> "Geometry":
+        """Geometry in the CURRENT orientation.
+
+        `wm size` reports the display's natural (unrotated) dimensions, but taps
+        and screencap live in the rotated space. On a 1080x2400 phone held in
+        landscape the screen is 2400x1080, so a centre computed from the natural
+        size lands off-screen and the gesture silently does nothing.
+        """
+        if self.rotation % 2 == 0:
+            return self
+        return Geometry(self.height, self.width, self.density, self.rotation)
 
 
 @dataclass(frozen=True)
@@ -39,7 +53,10 @@ class DeviceFacts:
 
 
 def geometry(adb: Adb) -> Geometry:
-    raw = adb.shell("wm size; wm density")
+    """Natural geometry plus current rotation, in one adb round-trip."""
+    raw = adb.shell(
+        "wm size; wm density; dumpsys window | grep -m1 -oE 'mRotation=[A-Za-z0-9_]+'"
+    )
     size = re.search(r"Override size:\s*(\d+)x(\d+)", raw) or re.search(
         r"Physical size:\s*(\d+)x(\d+)", raw
     )
@@ -48,18 +65,54 @@ def geometry(adb: Adb) -> Geometry:
     )
     if not size or not dens:
         raise ValueError(f"could not parse geometry from: {raw!r}")
-    return Geometry(int(size.group(1)), int(size.group(2)), int(dens.group(1)))
+    return Geometry(
+        int(size.group(1)),
+        int(size.group(2)),
+        int(dens.group(1)),
+        parse_rotation(raw),
+    )
+
+
+_ROTATION_NAMES = {"ROTATION_0": 0, "ROTATION_90": 1, "ROTATION_180": 2, "ROTATION_270": 3}
+
+
+def parse_rotation(raw: str) -> int:
+    """Rotation in quarter-turns. Accepts both numeric and ROTATION_* forms."""
+    match = re.search(r"mRotation=([A-Za-z0-9_]+)", raw)
+    if not match:
+        return 0
+    value = match.group(1)
+    if value.isdigit():
+        return int(value) % 4
+    return _ROTATION_NAMES.get(value, 0)
+
+
+_FACT_PROPS = (
+    "ro.product.manufacturer",
+    "ro.product.model",
+    "ro.build.version.release",
+    "ro.build.version.sdk",
+    "ro.build.fingerprint",
+    "ro.build.version.security_patch",
+)
 
 
 def facts(adb: Adb) -> DeviceFacts:
-    props = adb.shell(
-        "getprop ro.product.manufacturer; getprop ro.product.model; "
-        "getprop ro.build.version.release; getprop ro.build.version.sdk; "
-        "getprop ro.build.fingerprint; getprop ro.build.version.security_patch"
-    ).splitlines()
-    while len(props) < 6:
-        props.append("")
-    return DeviceFacts(*[p.strip() for p in props[:6]], geometry=geometry(adb))
+    """Read build properties, keyed by name.
+
+    Positional parsing was fragile: an empty leading value is stripped from the
+    combined output and every later field shifts up a slot, so `model` would
+    silently report the Android release. Echoing the key with each value makes
+    the mapping explicit.
+    """
+    script = "; ".join(f"echo {p}=$(getprop {p})" for p in _FACT_PROPS)
+    values: dict[str, str] = {}
+    for line in adb.shell(script).splitlines():
+        key, _, value = line.partition("=")
+        values[key.strip()] = value.strip()
+    return DeviceFacts(
+        *[values.get(p, "") for p in _FACT_PROPS], geometry=geometry(adb)
+    )
 
 
 # Real dumpsys output looks like:

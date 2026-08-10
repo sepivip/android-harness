@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from android_harness.errors import HarnessError
@@ -12,7 +14,7 @@ from android_harness.session import (
 
 class FakeAdb:
     def __init__(self):
-        self.written, self.values = [], {}
+        self.written, self.values, self.deleted = [], {}, []
 
     def shell(self, *args, **kw):
         cmd = " ".join(args)
@@ -23,6 +25,11 @@ class FakeAdb:
             _, _, ns, key, value = cmd.split()
             self.written.append((ns, key, value))
             self.values[(ns, key)] = value
+            return ""
+        if cmd.startswith("settings delete"):
+            _, _, ns, key = cmd.split()
+            self.deleted.append((ns, key))
+            self.values.pop((ns, key), None)
             return ""
         return ""
 
@@ -82,13 +89,57 @@ def test_restore_after_unclean_shutdown_uses_persisted_ledger(tmp_path):
     assert ("global", "window_animation_scale", "0.5") in adb.written
 
 
-def test_restore_skips_settings_that_were_unset(tmp_path):
-    """A setting that read 'null' had no value; writing 'null' back is wrong."""
+def test_restore_deletes_settings_that_were_previously_unset(tmp_path):
+    """The inverse of "was unset" is DELETE, not "do nothing".
+
+    On a stock phone `settings get global window_animation_scale` returns null
+    until Developer Options is opened. Skipping meant we set it to 0, cleared
+    the ledger, and left animations permanently off with no record to repair
+    from -- the exact outcome this module exists to prevent.
+    """
     path = tmp_path / "l.json"
     adb = FakeAdb()
     Ledger(path).record(LedgerEntry("global", "window_animation_scale", "null"))
-    assert restore(adb, Ledger(path)) == []
-    assert adb.written == []
+    restored = restore(adb, Ledger(path))
+    assert restored == ["global.window_animation_scale -> (unset)"]
+    assert ("global", "window_animation_scale") in adb.deleted
+
+
+def test_full_cycle_on_a_stock_phone_leaves_no_trace(tmp_path):
+    """prepare() then restore() on a device where nothing was ever set."""
+    adb = FakeAdb()  # every `settings get` returns "null"
+    ledger = Ledger(tmp_path / "l.json")
+    prepare(adb, ledger)
+    assert all(v == "0" for v in adb.values.values())
+    restore(adb, ledger)
+    for ns, key, _ in NORMALIZED_SETTINGS:
+        assert (ns, key) in adb.deleted, f"{key} left behind on a stock phone"
+
+
+def test_ledger_write_is_atomic(tmp_path, monkeypatch):
+    """A torn write would brick the mechanism that repairs crashes."""
+    path = tmp_path / "l.json"
+    ledger = Ledger(path)
+    ledger.record(LedgerEntry("global", "a", "1"))
+
+    real_replace = os.replace
+    monkeypatch.setattr(
+        "android_harness.session.os.replace",
+        lambda *a, **k: (_ for _ in ()).throw(OSError("crash mid-write")),
+    )
+    with pytest.raises(OSError):
+        ledger.record(LedgerEntry("global", "b", "2"))
+    monkeypatch.setattr("android_harness.session.os.replace", real_replace)
+
+    # The original ledger is still intact and readable.
+    assert [e.key for e in Ledger(path).entries()] == ["a"]
+
+
+def test_ledger_with_unknown_schema_reports_corruption(tmp_path):
+    path = tmp_path / "l.json"
+    path.write_text('[{"unexpected": 1}]', encoding="utf-8")
+    with pytest.raises(HarnessError, match="corrupt"):
+        Ledger(path).entries()
 
 
 def test_restore_on_empty_ledger_is_a_noop(tmp_path):

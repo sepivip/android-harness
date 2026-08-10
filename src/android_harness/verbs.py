@@ -18,6 +18,7 @@ from . import tree as tree_mod
 from .adb import Adb
 from .capture import Frame
 from .device import geometry
+from .errors import HarnessError
 from .safety import Policy, gate
 
 _FOCUS_COMPONENT = re.compile(r"mCurrentFocus=[^\n]*?([A-Za-z0-9_.]+)/[A-Za-z0-9_.]+")
@@ -44,17 +45,27 @@ def is_ascii_typable(text: str) -> bool:
     return all(32 <= ord(ch) < 127 for ch in text)
 
 
-def escape_for_input(text: str) -> str:
-    """`input text` needs %s for spaces.
+#: `input text` performs its own %s -> space substitution before typing, so a
+#: literal % cannot survive: "100%safe" arrives as "100 afe". Measured, not
+#: assumed. There is no escape for it, so we refuse rather than corrupt.
+UNTYPABLE_CHARS = "%"
 
-    The string transits the device's own sh, so shell metacharacters are
-    stripped rather than escaped -- a dropped character is a visible, debuggable
-    failure, whereas an unescaped one is a command-injection bug on the phone.
+
+def escape_for_input(text: str) -> str:
+    """Quote `text` as a single argument for the device's shell.
+
+    Measured on the reference device: with proper single-quoting, spaces work
+    directly (no %s needed) and glob metacharacters stop expanding --
+    `input text '*'` types an asterisk instead of the root directory listing.
+    Nothing is silently stripped; characters that cannot be typed faithfully
+    raise in `type_text` instead.
     """
-    cleaned = text
-    for ch in "'\"`&|;<>()$\\":
-        cleaned = cleaned.replace(ch, "")
-    return cleaned.replace(" ", "%s")
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def untypable_characters(text: str) -> str:
+    """The characters in `text` that `input text` cannot reproduce."""
+    return "".join(sorted({ch for ch in text if ch in UNTYPABLE_CHARS}))
 
 
 class Harness:
@@ -93,10 +104,17 @@ class Harness:
 
     # ---- pointer --------------------------------------------------------
     def tap(self, x: float, y: float, frame: Frame | None = None) -> tuple[int, int]:
-        """Tap. With `frame`, x/y are in that frame's image space, not device."""
+        """Tap. With `frame`, x/y are in that frame's image space, not device.
+
+        Gated on the foreground package. A coordinate carries no label, so the
+        danger lexicon cannot apply here -- but the package allow/denylist can,
+        and without this an agent could reach any button by index (via
+        set_of_mark) and bypass the gate entirely.
+        """
         if frame is not None:
             x, y = frame.to_device(x, y)
         x, y = round(x), round(y)
+        self._gate("tap", f"({x}, {y})")
         self.adb.shell("input", "tap", str(x), str(y))
         return (x, y)
 
@@ -142,7 +160,7 @@ class Harness:
     def scroll(self, direction: str, amount: float = 0.6) -> None:
         if direction not in _SCROLL_DIRECTIONS:
             raise ValueError(f"direction must be one of {list(_SCROLL_DIRECTIONS)}")
-        geo = geometry(self.adb)
+        geo = geometry(self.adb).as_displayed()
         cx, cy = geo.width // 2, geo.height // 2
         span = round(min(geo.width, geo.height) * amount / 2)
         # Content moves opposite to the finger: to scroll DOWN the finger goes up.
@@ -170,12 +188,20 @@ class Harness:
 
     def type_text(self, text: str) -> None:
         self._gate("type", text[:60])
-        if is_ascii_typable(text):
-            self.adb.shell("input", "text", escape_for_input(text))
-            return
-        from .unicode_input import type_unicode
+        if not is_ascii_typable(text):
+            from .unicode_input import type_unicode
 
-        type_unicode(self.adb, text)
+            type_unicode(self.adb, text)
+            return
+        bad = untypable_characters(text)
+        if bad:
+            raise HarnessError(
+                f"Cannot type {bad!r} faithfully: `input text` consumes % as part "
+                "of its own %s escape, so it would be silently corrupted "
+                "(e.g. '100%safe' arrives as '100 afe'). Rephrase, or type it "
+                "on the phone yourself."
+            )
+        self.adb.shell("input", "text", escape_for_input(text))
 
     # ---- navigation -----------------------------------------------------
     def launch(self, package: str, uri: str | None = None) -> None:

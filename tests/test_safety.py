@@ -2,7 +2,7 @@ import dataclasses
 
 import pytest
 
-from android_harness.errors import GateDeniedError
+from android_harness.errors import GateDeniedError, HarnessError
 from android_harness.safety import (
     Policy,
     classify,
@@ -126,6 +126,63 @@ def test_missing_policy_file_falls_back_to_safe_defaults(tmp_path):
     assert policy.mode == "confirm", "absent policy must never mean 'off'"
     assert policy == default_policy()
     assert classify(policy, action="tap", label="Pay now", package="com.x") == "confirm"
+
+
+def test_partial_policy_file_keeps_defaults_rather_than_disabling_the_gate(tmp_path):
+    """A file with only `mode` used to yield empty lists, so everything was
+    classified 'allow' while the config claimed to be confirming."""
+    path = tmp_path / "policy.toml"
+    path.write_text('[gate]\nmode = "confirm"\n', encoding="utf-8")
+    policy = load_policy(path)
+    assert policy.danger_lexicon, "lexicon silently emptied"
+    assert policy.confirm_packages, "package list silently emptied"
+    assert (
+        classify(policy, action="tap", label="Confirm payment", package="com.mybank.app")
+        == "confirm"
+    )
+
+
+def test_invalid_mode_is_rejected_loudly(tmp_path):
+    path = tmp_path / "policy.toml"
+    path.write_text('[gate]\nmode = "yolo"\n', encoding="utf-8")
+    with pytest.raises(HarnessError, match="must be one of"):
+        load_policy(path)
+
+
+def test_redaction_masks_the_secret_not_the_label():
+    """A bare "password" pattern turns "password: hunter2" into
+    "[redacted]: hunter2" -- masking the harmless word and publishing the
+    secret. The value must be what disappears."""
+    policy = default_policy()
+    out = redact(policy, "password: hunter2")
+    assert "hunter2" not in out
+    assert "password" in out.lower()
+
+
+def test_redaction_covers_card_length_digit_runs():
+    """\\b\\d{4,8}\\b cannot match a 16-digit PAN: no word boundary inside a run."""
+    assert "4111111111111111" not in redact(default_policy(), "card 4111111111111111")
+
+
+def test_gate_prompt_is_redacted_before_it_reaches_a_human(monkeypatch):
+    """The prompt is rendered into a Windows toast that persists in the Action
+    Center, so an unredacted payload would publish the very secret we mask."""
+    seen: list[str] = []
+    policy = dataclasses.replace(
+        POLICY,
+        danger_lexicon=["send"],
+        redaction_patterns=default_policy().redaction_patterns,
+    )
+    with pytest.raises(GateDeniedError):
+        gate(
+            policy,
+            action="type",
+            label="send password: hunter2",
+            package="com.x",
+            approver=lambda prompt: seen.append(prompt) or False,
+        )
+    assert seen, "approver was never called"
+    assert "hunter2" not in seen[0]
 
 
 def test_load_policy_reads_a_real_file(tmp_path):

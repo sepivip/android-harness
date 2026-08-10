@@ -2,7 +2,12 @@ import pytest
 
 from android_harness.errors import GateDeniedError, HarnessError
 from android_harness.safety import Policy
-from android_harness.verbs import Harness, escape_for_input, is_ascii_typable
+from android_harness.verbs import (
+    Harness,
+    escape_for_input,
+    is_ascii_typable,
+    untypable_characters,
+)
 
 POLICY = Policy(
     mode="confirm",
@@ -23,16 +28,22 @@ TREE_WITH_SEND = (
 
 
 class FakeAdb:
-    def __init__(self, focus="com.x/.Main"):
-        self.calls, self.focus = [], focus
+    def __init__(self, focus="com.x/.Main", rotation="ROTATION_0"):
+        self.calls, self.focus, self.rotation = [], focus, rotation
+
+    def __init_subclass__(cls, **kw):  # pragma: no cover - defensive
+        super().__init_subclass__(**kw)
 
     def shell(self, *args, **kw):
         joined = " ".join(args)
         self.calls.append(joined)
+        if joined.startswith("wm size"):
+            return (
+                "Physical size: 1080x2400\nPhysical density: 420\n"
+                f"mRotation={self.rotation}"
+            )
         if "dumpsys window" in joined:
             return f"mCurrentFocus=Window{{1 u0 {self.focus}}}"
-        if joined.startswith("wm size"):
-            return "Physical size: 1080x2400\nPhysical density: 420"
         return ""
 
     def exec_out(self, *args, **kw):
@@ -81,14 +92,35 @@ def test_scroll_rejects_unknown_direction():
         _h(FakeAdb()).scroll("sideways")
 
 
+def _swipe_coords(adb):
+    swipe = [c for c in adb.calls if c.startswith("input swipe")][0]
+    _, _, x1, y1, x2, y2, _ms = swipe.split()
+    return int(x1), int(y1), int(x2), int(y2)
+
+
 def test_scroll_down_moves_finger_upward():
     """Content scrolls down when the finger travels up the screen."""
     adb = FakeAdb()
     _h(adb).scroll("down")
-    swipe = [c for c in adb.calls if c.startswith("input swipe")][0]
-    _, _, x1, y1, x2, y2, _ms = swipe.split()
-    assert int(y1) > int(y2), "finger must move up to scroll content down"
+    x1, y1, x2, y2 = _swipe_coords(adb)
+    assert y1 > y2, "finger must move up to scroll content down"
     assert x1 == x2
+
+
+def test_scroll_stays_on_screen_in_landscape():
+    """`wm size` reports NATURAL dimensions; taps live in the rotated space.
+
+    On a rotated 1080x2400 device the screen is 2400x1080, so a centre computed
+    from the natural size lands at y=1200 on a 1080-tall display and the gesture
+    silently does nothing.
+    """
+    adb = FakeAdb(rotation="ROTATION_90")
+    _h(adb).scroll("down")
+    x1, y1, x2, y2 = _swipe_coords(adb)
+    for value in (y1, y2):
+        assert 0 <= value <= 1080, f"y={value} is off-screen in landscape"
+    for value in (x1, x2):
+        assert 0 <= value <= 2400, f"x={value} is off-screen in landscape"
 
 
 def test_is_ascii_typable_rejects_georgian_and_emoji():
@@ -97,17 +129,47 @@ def test_is_ascii_typable_rejects_georgian_and_emoji():
     assert is_ascii_typable("ok 🎉") is False
 
 
-def test_escape_for_input_encodes_spaces_and_strips_metacharacters():
-    assert escape_for_input("a b") == "a%sb"
-    assert "'" not in escape_for_input("it's")
-    for ch in "&|;<>()$`\\\"":
-        assert ch not in escape_for_input(f"a{ch}b")
+def test_escape_for_input_quotes_instead_of_stripping():
+    """Measured on device: quoting handles spaces and stops glob expansion.
+
+    Stripping metacharacters silently corrupted text ("p&ss$word" -> "pssword")
+    and reported success, which is undebuggable in a masked password field.
+    """
+    assert escape_for_input("a b") == "'a b'"
+    assert escape_for_input("*") == "'*'"
+    # Nothing is dropped: every original character survives inside the quotes.
+    for payload in ("p&ss$word", "a;b|c", "back\\slash", "star*glob?"):
+        quoted = escape_for_input(payload)
+        assert quoted.startswith("'") and quoted.endswith("'")
+        for ch in payload:
+            assert ch in quoted, f"{ch!r} was silently dropped from {payload!r}"
 
 
-def test_type_text_ascii_uses_input_text():
+def test_escape_for_input_neutralises_embedded_single_quotes():
+    assert escape_for_input("it's") == "'it'\\''s'"
+
+
+def test_type_text_ascii_uses_quoted_input_text():
     adb = FakeAdb()
     _h(adb).type_text("hello world")
-    assert "input text hello%sworld" in adb.joined()
+    assert "input text 'hello world'" in adb.joined()
+
+
+def test_type_text_refuses_percent_rather_than_corrupting():
+    """Measured: `input text '100%safe'` arrives as '100 afe'.
+
+    `input` consumes % as part of its own %s escape, so there is no faithful
+    encoding. Refusing beats silently typing the wrong thing.
+    """
+    adb = FakeAdb()
+    with pytest.raises(HarnessError, match="%"):
+        _h(adb).type_text("100%safe")
+    assert "input text" not in adb.joined()
+
+
+def test_untypable_characters_reports_what_would_break():
+    assert untypable_characters("plain") == ""
+    assert untypable_characters("100%safe") == "%"
 
 
 def test_type_text_refuses_non_ascii_loudly():
