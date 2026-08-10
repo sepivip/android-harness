@@ -43,7 +43,8 @@ class FakeAdb:
                 f"mRotation={self.rotation}"
             )
         if "dumpsys window" in joined:
-            return f"mCurrentFocus=Window{{1 u0 {self.focus}}}"
+            # Multi-display shape: a null line first, the real one second.
+            return "mCurrentFocus=null\n" + f"mCurrentFocus=Window{{1 u0 {self.focus}}}"
         return ""
 
     def exec_out(self, *args, **kw):
@@ -208,6 +209,14 @@ def test_launch_without_uri_resolves_launcher_activity():
 def test_current_package_extracts_package_not_component():
     adb = FakeAdb(focus="com.example.app/com.example.app.MainActivity")
     assert _h(adb).current_package() == "com.example.app"
+
+
+def test_current_package_survives_a_null_focus_line():
+    """Real multi-display output starts with mCurrentFocus=null. Returning ""
+    there disables every package-based safety rule -- including the permission
+    gate -- so this must resolve to the real foreground package."""
+    adb = FakeAdb(focus="com.google.android.permissioncontroller/.GrantActivity")
+    assert _h(adb).current_package() == "com.google.android.permissioncontroller"
 
 
 def test_tap_text_resolves_label_to_clickable_ancestor():

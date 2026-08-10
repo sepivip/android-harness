@@ -1,6 +1,7 @@
 from android_harness.device import (
     Geometry,
     facts,
+    first_component,
     geometry,
     parse_rotation,
     parse_state_probe,
@@ -64,6 +65,33 @@ def test_activity_regex_does_not_bleed_across_lines():
     )
     assert parsed["activity"] == ""
     assert parsed["focus"] == "com.other/.Act"
+
+
+# Verbatim from the reference device (a multi-display phone): the FIRST
+# mCurrentFocus line is null, for a display nothing is focused on.
+MULTI_DISPLAY_PROBE = (
+    "  topResumedActivity=ActivityRecord{a63655c u0 "
+    "com.android.launcher3/com.android.searchlauncher.SearchLauncher t818}\n"
+    "  mCurrentFocus=null\n"
+    "  mCurrentFocus=Window{411ce4f u0 "
+    "com.android.launcher3/com.android.searchlauncher.SearchLauncher}\n"
+    "    mInputShown=false\n"
+    "  mWakefulness=Awake\n"
+)
+
+
+def test_focus_skips_null_lines_on_multi_display_devices():
+    """Taking the first mCurrentFocus yields "null" on a healthy phone, and an
+    empty package silently disables every package-based safety rule."""
+    parsed = parse_state_probe(MULTI_DISPLAY_PROBE)
+    assert parsed["focus"] == (
+        "com.android.launcher3/com.android.searchlauncher.SearchLauncher"
+    )
+    assert parsed["activity"].startswith("com.android.launcher3/")
+
+
+def test_first_component_returns_empty_when_nothing_matches():
+    assert first_component("mCurrentFocus=null\n", r"mCurrentFocus=") == ""
 
 
 def test_rotation_parsing_accepts_both_forms():

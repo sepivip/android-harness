@@ -17,11 +17,9 @@ from . import toast
 from . import tree as tree_mod
 from .adb import Adb
 from .capture import Frame
-from .device import geometry
+from .device import first_component, geometry
 from .errors import HarnessError
 from .safety import Policy, gate
-
-_FOCUS_COMPONENT = re.compile(r"mCurrentFocus=[^\n]*?([A-Za-z0-9_.]+)/[A-Za-z0-9_.]+")
 
 _KEYCODES = {
     "back": "KEYCODE_BACK",
@@ -97,9 +95,22 @@ class Harness:
 
     # ---- introspection --------------------------------------------------
     def current_package(self) -> str:
-        raw = self.adb.shell("dumpsys window | grep -m1 mCurrentFocus")
-        match = _FOCUS_COMPONENT.search(raw)
-        return match.group(1) if match else ""
+        """Foreground package, or "" if it genuinely cannot be determined.
+
+        Reads several focus lines (multi-display devices report one per display
+        and the first is often null) and falls back to the resumed activity.
+        An empty answer here disables every package-based safety rule, so it is
+        worth two greps to avoid.
+        """
+        raw = self.adb.shell(
+            "dumpsys window | grep -m4 mCurrentFocus; "
+            "dumpsys activity activities | grep -m1 -E "
+            "'topResumedActivity|mResumedActivity'"
+        )
+        component = first_component(raw, r"mCurrentFocus=") or first_component(
+            raw, r"(?:topResumedActivity|mResumedActivity)="
+        )
+        return component.split("/")[0] if component else ""
 
     def _tree_xml(self) -> str:
         return tree_mod.dump(self.adb)

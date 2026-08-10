@@ -12,9 +12,13 @@ from dataclasses import dataclass
 
 from .adb import Adb
 
+# Multi-display devices emit several mCurrentFocus lines and the FIRST is
+# routinely "mCurrentFocus=null" for a display nothing is focused on. Taking
+# -m1 therefore yields null on a perfectly healthy phone, so we collect a few
+# lines and let the parser pick the first one carrying a real component.
 _STATE_PROBE_CMD = (
     "dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity'; "
-    "dumpsys window | grep -m1 mCurrentFocus; "
+    "dumpsys window | grep -m4 mCurrentFocus; "
     "dumpsys input_method | grep -m1 mInputShown; "
     "dumpsys power | grep -m1 mWakefulness="
 )
@@ -126,16 +130,25 @@ def facts(adb: Adb) -> DeviceFacts:
 _COMPONENT = r"[^\n]*?([A-Za-z0-9_.]+/[A-Za-z0-9_.]+)"
 
 
+def first_component(raw: str, key: str) -> str:
+    """First `pkg/activity` for `key`, skipping lines like `key=null`.
+
+    A multi-display device reports one line per display and the first is often
+    null. Returning "" there silently disables every package-based safety rule,
+    so we scan all occurrences rather than trusting the first.
+    """
+    for match in re.finditer(key + _COMPONENT, raw):
+        if match.group(1):
+            return match.group(1)
+    return ""
+
+
 def parse_state_probe(raw: str) -> dict[str, str]:
-    activity = re.search(
-        r"(?:topResumedActivity|mResumedActivity)=" + _COMPONENT, raw
-    )
-    focus = re.search(r"mCurrentFocus=" + _COMPONENT, raw)
     ime = re.search(r"mInputShown=(\w+)", raw)
     wake = re.search(r"mWakefulness=(\w+)", raw)
     return {
-        "activity": activity.group(1) if activity else "",
-        "focus": focus.group(1) if focus else "",
+        "activity": first_component(raw, r"(?:topResumedActivity|mResumedActivity)="),
+        "focus": first_component(raw, r"mCurrentFocus="),
         "ime_shown": ime.group(1) if ime else "false",
         "wakefulness": wake.group(1) if wake else "",
     }
