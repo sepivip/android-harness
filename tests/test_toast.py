@@ -84,6 +84,85 @@ def test_notify_passes_untrusted_text_out_of_band(monkeypatch):
     assert not any(payload in str(a) for a in captured["argv"])
 
 
+def _reset_console_state(monkeypatch):
+    monkeypatch.setattr(toast, "_console_unanswerable", False)
+
+
+def test_unattended_denies_immediately_without_prompting(monkeypatch):
+    """An agent tool call has a console but no human. Waiting is pointless."""
+    monkeypatch.setattr(toast, "UNATTENDED", True)
+    called = []
+    monkeypatch.setattr(toast, "notify", lambda *a, **k: called.append("notify"))
+    monkeypatch.setattr(
+        toast, "_ask_console", lambda *a, **k: called.append("console") or True
+    )
+    assert toast.approve("t", "b") is False
+    assert called == [], "unattended must not prompt or notify at all"
+
+
+def test_console_prompt_denies_instead_of_hanging(monkeypatch):
+    """The bug this fixes: a console EXISTS under an agent harness, so the
+    prompt opens fine and then blocks forever on a human who is not there."""
+    import io
+    import time
+
+    _reset_console_state(monkeypatch)
+    monkeypatch.setattr(toast, "UNATTENDED", False)
+    monkeypatch.setattr(toast, "notify", lambda *a, **k: True)
+
+    class NeverAnswers:
+        def readline(self):
+            time.sleep(30)  # a human who never types
+            return "y\n"
+
+        def close(self):
+            pass
+
+    def fake_open(name, mode="r", **kw):
+        if mode.startswith("w"):
+            return io.StringIO()
+        return NeverAnswers()
+
+    monkeypatch.setattr("builtins.open", fake_open)
+
+    started = time.monotonic()
+    assert toast._ask_console("t", "b", timeout=0.3) is None
+    assert time.monotonic() - started < 5, "it hung instead of timing out"
+
+
+def test_console_is_not_re_prompted_after_a_timeout(monkeypatch):
+    """A second prompt would block another thread on the same handle and pay
+    the timeout again, turning one stall into many."""
+    monkeypatch.setattr(toast, "_console_unanswerable", True)
+    opened = []
+    monkeypatch.setattr(
+        "builtins.open", lambda *a, **k: opened.append(a) or (_ for _ in ()).throw(OSError)
+    )
+    assert toast._ask_console("t", "b", timeout=0.1) is None
+    assert opened == [], "console was re-opened after being marked unanswerable"
+
+
+def test_approve_never_blocks_when_stdin_is_an_unanswered_tty(monkeypatch):
+    import time
+
+    _reset_console_state(monkeypatch)
+    monkeypatch.setattr(toast, "UNATTENDED", False)
+    monkeypatch.setattr(toast, "notify", lambda *a, **k: True)
+    monkeypatch.setattr(toast, "_ask_console", lambda *a, **k: None)
+    monkeypatch.setattr(toast, "APPROVAL_TIMEOUT_S", 0.3)
+
+    class Tty:
+        def isatty(self):
+            return True
+
+    monkeypatch.setattr(toast.sys, "stdin", Tty())
+    monkeypatch.setattr("builtins.input", lambda _p: time.sleep(30) or "y")
+
+    started = time.monotonic()
+    assert toast.approve("t", "b") is False
+    assert time.monotonic() - started < 5, "stdin fallback hung"
+
+
 def test_ask_console_uses_the_separate_windows_console_devices(monkeypatch):
     """Windows needs CONOUT$/CONIN$.
 
@@ -105,6 +184,9 @@ def test_ask_console_uses_the_separate_windows_console_devices(monkeypatch):
 
         def readline(self):
             return self.answer
+
+        def close(self):
+            return None
 
         def __enter__(self):
             return self

@@ -21,6 +21,27 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+
+#: How long to wait for a human to answer before denying. A console prompt that
+#: blocks forever is worse than one that refuses: under an agent harness a
+#: console usually EXISTS (so the prompt opens fine) but nobody is watching it,
+#: and the whole run freezes until an outer timeout kills it -- leaving the
+#: device half-configured. Bounded waiting turns that hang into a clean denial.
+APPROVAL_TIMEOUT_S = float(os.environ.get("ANDROID_HARNESS_APPROVAL_TIMEOUT", "60"))
+
+#: Set ANDROID_HARNESS_UNATTENDED=1 when no human can possibly answer (cron,
+#: CI, an agent tool call). Gated actions are then denied immediately instead
+#: of waiting out the timeout.
+UNATTENDED = os.environ.get("ANDROID_HARNESS_UNATTENDED", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
+
+#: Once a console prompt goes unanswered we stop trying: a second prompt would
+#: block another thread on the same console handle and pay the timeout again.
+_console_unanswerable = False
 
 # Single-quoted here-string: PowerShell performs NO expansion inside @'...'@.
 # The untrusted values arrive via the environment, never via string formatting.
@@ -72,7 +93,28 @@ def notify(title: str, body: str) -> bool:
         return False
 
 
-def _ask_console(title: str, body: str) -> bool | None:
+def _read_with_timeout(reader, timeout: float) -> str | None:
+    """Call `reader()` on a daemon thread, giving up after `timeout` seconds.
+
+    A blocking console read cannot be cancelled, so on timeout the thread is
+    abandoned (daemon, so it never delays exit) and the console is marked
+    unanswerable for the rest of the process.
+    """
+    result: list[str] = []
+
+    def run() -> None:
+        try:
+            result.append(reader())
+        except BaseException:  # noqa: BLE001 - includes KeyboardInterrupt raised
+            pass  # in this thread; "no answer" is the only outcome that matters
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return result[0] if result else None
+
+
+def _ask_console(title: str, body: str, timeout: float | None = None) -> bool | None:
     """Prompt on the console device, not stdin.
 
     The CLI consumes stdin to read the agent's program, so sys.stdin is never a
@@ -84,35 +126,68 @@ def _ask_console(title: str, body: str) -> bool | None:
     that subclasses BOTH OSError and ValueError, a broad except silently turns
     this whole function into a no-op. Returns None when no console exists.
     """
-    prompt = f"\n[android-harness] {title}\n  {body}\n  Approve? [y/N] "
+    global _console_unanswerable
+    if _console_unanswerable:
+        return None
+
+    timeout = APPROVAL_TIMEOUT_S if timeout is None else timeout
+    prompt = (
+        f"\n[android-harness] {title}\n  {body}\n"
+        f"  Approve? [y/N] (denies automatically in {timeout:.0f}s) "
+    )
     for out_dev, in_dev in (("CONOUT$", "CONIN$"), ("/dev/tty", "/dev/tty")):
         try:
             with open(out_dev, "w", encoding="utf-8", errors="replace") as out:
                 out.write(prompt)
                 out.flush()
-            with open(in_dev, "r", encoding="utf-8", errors="replace") as src:
-                reply = src.readline()
+            src = open(in_dev, "r", encoding="utf-8", errors="replace")
         except (OSError, ValueError):
             continue
+
+        reply = _read_with_timeout(src.readline, timeout)
+        if reply is None:
+            # Leave `src` to the abandoned thread; closing it here would not
+            # unblock the read and could break the handle mid-use.
+            _console_unanswerable = True
+            print(
+                f"[android-harness] no answer in {timeout:.0f}s — denying. "
+                "Run interactively to approve, or set ANDROID_HARNESS_UNATTENDED=1 "
+                "to fail fast.",
+                file=sys.stderr,
+            )
+            return None
+        src.close()
         return reply.strip().lower() in {"y", "yes"}
     return None
 
 
 def approve(title: str, body: str) -> bool:
-    """Ask the human. Returns True only on an explicit yes."""
+    """Ask the human. Returns True only on an explicit yes.
+
+    Always terminates: unattended runs deny at once, an unanswered console
+    prompt denies after APPROVAL_TIMEOUT_S, and every other path denies.
+    """
+    if UNATTENDED:
+        print(
+            f"[android-harness] unattended — denying: {title}. {body}",
+            file=sys.stderr,
+        )
+        return False
+
     notify(title, body)
 
     answer = _ask_console(title, body)
     if answer is not None:
         return answer
 
-    # No console: fall back to stdin only if it is genuinely interactive.
+    # No console. Fall back to stdin only if it is genuinely interactive, and
+    # still bounded -- input() blocks just as hard as a console read.
     if sys.stdin and sys.stdin.isatty():
-        try:
-            reply = input(f"\n[android-harness] {title}\n  {body}\n  Approve? [y/N] ")
-        except (EOFError, KeyboardInterrupt):
-            return False
-        return reply.strip().lower() in {"y", "yes"}
+        reply = _read_with_timeout(
+            lambda: input(f"\n[android-harness] {title}\n  {body}\n  Approve? [y/N] "),
+            APPROVAL_TIMEOUT_S,
+        )
+        return bool(reply) and reply.strip().lower() in {"y", "yes"}
 
     # Nobody can answer: refuse the irreversible action.
     return False

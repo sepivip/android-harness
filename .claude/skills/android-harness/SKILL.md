@@ -82,12 +82,14 @@ the device is `unauthorized`, STOP and ask the user to tap "Allow" on the phone
 
 ## Pitfalls
 
-- Every command here is non-interactive. Nothing prompts on stdin, so it is
-  safe to run from a harness with no TTY.
-- Where no console is available to answer an approval prompt, the safety gate
-  **denies** rather than proceeding. If a gated action fails with
-  `GateDeniedError` in an unattended run, that is the gate working — relay it
-  to the human instead of retrying.
+- Nothing reads your stdin, so this is safe to run from a harness with no TTY.
+- **Set `ANDROID_HARNESS_UNATTENDED=1` when no human is watching** (an agent
+  tool call, cron, CI). Gated actions then deny immediately instead of waiting
+  out the approval timeout.
+- Without that, a gated action prompts on the console and **denies after 60s**
+  if nobody answers. It never hangs indefinitely. A `GateDeniedError` in an
+  unattended run is the gate working — relay it to the human, do NOT retry in
+  a loop and do NOT try to route around it.
 - `--doctor` first whenever behaviour looks strange; it names the cause rather
   than leaving you guessing.
 

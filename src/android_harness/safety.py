@@ -208,4 +208,9 @@ def gate(
     if policy.mode == "dry-run":
         raise GateDeniedError(f"dry-run mode: would have performed {prompt}")
     if not approver(prompt):
-        raise GateDeniedError(f"{prompt} was denied by the human.")
+        raise GateDeniedError(
+            f"{prompt} was not approved. If this ran unattended, no human could "
+            "answer and the gate denies by design — re-run interactively to "
+            "approve, or narrow the policy for this specific action. Do not "
+            "retry in a loop."
+        )

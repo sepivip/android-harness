@@ -53,7 +53,7 @@ def test_redact_survives_an_invalid_user_pattern():
 
 
 def test_gate_raises_when_approver_declines():
-    with pytest.raises(GateDeniedError, match="denied"):
+    with pytest.raises(GateDeniedError, match="not approved"):
         gate(
             POLICY,
             action="tap",
