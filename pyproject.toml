@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 license = { text = "MIT" }
 dependencies = [
-    "pillow==12.3.0",
+    "pillow==13.0.0",
     "winrt-Windows.Media.Ocr==3.2.1",
     "winrt-Windows.Graphics.Imaging==3.2.1",
     "winrt-Windows.Storage.Streams==3.2.1",
