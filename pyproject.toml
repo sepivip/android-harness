@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp==2.0.0"]
+mcp = ["mcp==2.2.0"]
 
 [project.scripts]
 android-harness = "android_harness.cli:main"
